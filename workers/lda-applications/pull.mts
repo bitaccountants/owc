@@ -18,6 +18,7 @@
  *   MONTHS              Months to scan in full, e.g. "2508-2610", "aug25" or "2601,2603" (md.py --month)
  *   LDA_STATUS_API_URL  Default https://lda.gop.pk/api/one-window-status
  *   DELAY_MS            Pause after each request on a connection, default 500
+ *   RATE_RESERVE        Requests of LDA's per-minute allowance left unused for other jobs, default 2
  *   CONCURRENCY         Parallel requests until the site sends this job its share, 1 to 5, default 2
  *   MAX_MISSES          Unknown numbers in a row before a month is considered finished, default 100
  *   END_SLACK_DAYS      Working days the latest application may trail the month end (or today), default 3
@@ -40,12 +41,11 @@ const END_SLACK_DAYS = Number(process.env.END_SLACK_DAYS ?? 3);
 const MAX_REQUESTS = Number(process.env.MAX_REQUESTS ?? 5000);
 const DRY_RUN = process.env.DRY_RUN === "true";
 
-// Parallel requests to LDA. The site hands each job its share of one overall limit (at most 5),
-// so jobs running side by side never exceed it together. CONCURRENCY applies until the site answers.
+// Parallel requests to LDA. The site hands each job its share of one overall limit (at most 5).
+// What actually bounds the pace is LDA's per-minute allowance, handled in fetchApplication.
 const clampConnections = (value: number) => Math.min(Math.max(Math.floor(value) || 1, 1), 5);
 let allowedConnections = clampConnections(Number(process.env.CONCURRENCY ?? 2));
-let cooldownUntil = 0;
-const connections = () => (Date.now() < cooldownUntil ? 1 : allowedConnections);
+const connections = () => allowedConnections;
 const REFRESH = process.env.REFRESH === "true";
 const BATCH = 50;
 const USER_AGENT = "Mozilla/5.0 (compatible; owc-application-worker/1.0)";
@@ -253,22 +253,67 @@ export function mapPayload(appNo: number, payload: unknown): ApplicationRow {
   return row;
 }
 
+// LDA allows a fixed number of requests per minute from one address (30 when measured) and
+// reports the remaining allowance in its response headers. Every job on this server draws on
+// the same allowance, so pacing by these headers shares it between jobs without coordination.
+const RATE_RESERVE = Number(process.env.RATE_RESERVE ?? 2);
+let rateRemaining = Number.POSITIVE_INFINITY;
+let rateResetAt = 0;
+let rateWaits = 0;
+
+/** LDA's allowance returns at a fixed second of every minute; a refusal reveals which one. */
+const WINDOW_MS = 60_000;
+let windowAnchor = 0;
+
+/** When the allowance is next expected back. Until a refusal has shown the boundary, look again soon. */
+function nextReset() {
+  if (!windowAnchor) return Date.now() + 10_000;
+  const elapsed = Date.now() - windowAnchor;
+  return windowAnchor + Math.ceil((elapsed + 1) / WINDOW_MS) * WINDOW_MS + 750;
+}
+
+function noteAllowance(response: Response) {
+  const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+  if (Number.isFinite(reset) && reset > 0) windowAnchor = reset;
+  const remaining = Number(response.headers.get("x-ratelimit-remaining"));
+  if (response.headers.has("x-ratelimit-remaining") && Number.isFinite(remaining)) {
+    rateRemaining = remaining;
+    rateResetAt = nextReset();
+  }
+}
+
+/** Waits while this minute's allowance is nearly used up. */
+async function waitForAllowance() {
+  while (rateRemaining <= RATE_RESERVE && Date.now() < rateResetAt) {
+    await sleep(Math.min(rateResetAt - Date.now() + 100, 5000));
+  }
+  // Past the expected reset: let requests through again; their answers say what is really left.
+  if (Date.now() >= rateResetAt) rateRemaining = Number.POSITIVE_INFINITY;
+}
+
 async function fetchApplication(appNo: number): Promise<ApplicationRow> {
   // Numbers from before 2025 have seven digits; LDA only finds those when app_no is sent as well.
   const url = `${API_URL}?newbpr=${appNo}${appNo < 100_000_000 ? `&app_no=${appNo}` : ""}`;
   let lastError: unknown;
+  let refusals = 0;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
+      await waitForAllowance();
       const response = await fetch(url, {
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
         signal: AbortSignal.timeout(20_000),
       });
+      noteAllowance(response);
       if (response.status === 429) {
-        // LDA is asking for a slower pace: wait well beyond the normal delay before trying again.
-        if (Date.now() > cooldownUntil) console.log("LDA says too many requests; using one connection for ten minutes");
-        cooldownUntil = Date.now() + 600_000;
-        await sleep(30_000 * attempt);
-        throw new Error("HTTP 429 (rate limited)");
+        // The allowance is used up. Wait as long as LDA asks, then ask again; this is not a failure.
+        const wait = (Number(response.headers.get("retry-after")) || 30) * 1000 + 1000;
+        rateRemaining = 0;
+        rateResetAt = Date.now() + wait;
+        rateWaits++;
+        if (++refusals > 20) throw new Error("HTTP 429 (rate limited) twenty times in a row");
+        await sleep(wait);
+        attempt--;
+        continue;
       }
       if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
       if (!response.ok) throw new StructureChanged(`HTTP ${response.status}`);

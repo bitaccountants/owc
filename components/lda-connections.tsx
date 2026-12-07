@@ -38,8 +38,8 @@ export default function LdaConnections({ value, max }: { value: number; max: num
         ))}
       </select>
       <span className="text-xs text-muted-foreground">
-        Shared by all running application jobs. Running jobs pick up a change within about a minute, and drop to one
-        connection for ten minutes whenever LDA says it is receiving too many requests.
+        Shared by all running application jobs. LDA accepts about 30 requests a minute from this server in total, and
+        jobs pace themselves to that, so more than 2 connections rarely makes anything faster.
       </span>
     </div>
   );
