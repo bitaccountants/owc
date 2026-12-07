@@ -149,7 +149,8 @@ export function mapPayload(appNo: number, payload: unknown): ApplicationRow {
   }
   const application = (payload as { application: unknown }).application as Record<string, unknown> | null;
   if (!application || typeof application !== "object" || Object.keys(application).length === 0) {
-    throw new NoData("No application data");
+    // Only LDA's explicit "invalid number" answer means the number does not exist.
+    throw new Incomplete("LDA returned an empty application");
   }
   if (cleanText(application.IS_ERR) === "1") {
     throw new NoData(cleanText(application.ERR) || "Unknown application number");
@@ -345,6 +346,35 @@ async function main() {
     }
   };
 
+  /**
+   * Called after a long run of unknown numbers. Returns "end" when the month really has
+   * ended, or "retry" when the first unknown number turns out to exist. Stops the run if a
+   * number LDA returned before is now reported unknown, since its answers cannot be trusted.
+   */
+  const confirmEnd = async (lastGood: number, firstMiss: number): Promise<"end" | "retry"> => {
+    await sleep(60_000);
+    if (lastGood > 0) {
+      try {
+        await fetchApplication(lastGood);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new StructureChanged(
+          `LDA no longer returns ${lastGood}, which it returned before (${detail}). Stopping so the month is not cut short.`,
+        );
+      }
+      await sleep(DELAY_MS);
+    }
+    try {
+      await fetchApplication(firstMiss);
+      return "retry";
+    } catch (error) {
+      if (error instanceof NoData) return "end";
+      return "retry";
+    } finally {
+      await sleep(DELAY_MS);
+    }
+  };
+
   try {
     await report("running");
     const explicit = (process.env.APP_NUMBERS ?? "").split(/[\s,;]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
@@ -373,6 +403,9 @@ async function main() {
       const highest = month.existing.length ? Math.max(...month.existing) : 0;
       say(`month ${month.prefix}: ${existing.size} already stored, scanning from ${month.first}`);
       let misses = 0;
+      let firstMiss = 0;
+      let lastGood = highest;
+      let rechecks = 0;
       let foundHere = 0;
       for (let appNo = month.first; appNo <= month.last && requests < MAX_REQUESTS; appNo++) {
         if (existing.has(appNo)) {
@@ -383,9 +416,20 @@ async function main() {
         if (outcome === "found") {
           misses = 0;
           foundHere++;
+          lastGood = Math.max(lastGood, appNo);
         } else if (outcome === "missing" && appNo > highest) {
           // Gaps below a stored number are probed again whenever the month is scanned.
-          if (++misses >= MAX_MISSES) break;
+          if (misses === 0) firstMiss = appNo;
+          if (++misses >= MAX_MISSES) {
+            // LDA has been seen answering "invalid" for valid numbers for a while. Before
+            // accepting this as the end of the month, check a number known to be good.
+            const verdict = await confirmEnd(lastGood, firstMiss);
+            if (verdict === "end") break;
+            if (++rechecks > 5) throw new StructureChanged(`month ${month.prefix}: LDA keeps changing its answers; stopping`);
+            say(`month ${month.prefix}: ${firstMiss} is valid after all; scanning again from there`);
+            appNo = firstMiss - 1;
+            misses = 0;
+          }
         }
         if (rows.length + failures.length >= BATCH) await report("running");
       }
