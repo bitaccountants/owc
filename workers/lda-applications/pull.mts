@@ -80,7 +80,13 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Collapses whitespace and treats the source's placeholders ("----", "N/A") as empty. */
 export function cleanText(value: unknown): string {
   if (value === null || value === undefined) return "";
-  const text = String(value).replace(/ /g, " ").replace(/\s+/g, " ").trim();
+  // Control characters, including the NUL bytes some LDA comments carry, cannot be stored and are dropped,
+  // as md.py did.
+  const text = String(value)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!text || /^-+$/.test(text)) return "";
   if (["N/A", "N.A.", "NULL", "NONE"].includes(text.toUpperCase())) return "";
   return text;

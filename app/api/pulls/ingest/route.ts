@@ -98,7 +98,15 @@ export async function POST(request: NextRequest) {
   if (!isWorker(request)) {
     return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
   }
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
+  // PostgreSQL text cannot hold NUL characters; one in a comment would otherwise reject the whole report.
+  const raw = (await request.text()).replace(/\\u0000/g, "");
+  let body: unknown = null;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    body = null;
+  }
+  const parsed = bodySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ message: "Invalid body", issues: parsed.error.issues }, { status: 400 });
   }
