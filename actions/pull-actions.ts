@@ -11,7 +11,7 @@ type ActionResult = { ok: boolean; message: string };
  * Starts the pull workflow on GitHub for a queued run.
  * Returns false when no runner is configured, so the run stays queued.
  */
-type FetchOptions = { app_numbers?: string; months?: string; max_requests?: string };
+type FetchOptions = { app_numbers?: string; months?: string; max_requests?: string; refresh?: string };
 
 async function dispatch(runId: number, worker: string, mode: "pull" | "retry", options: FetchOptions = {}) {
   const repo = process.env.GITHUB_PULL_REPO;
@@ -129,7 +129,12 @@ const MONTH_PART = /^([a-z]{3}[0-9]{2}|[0-9]{4})(-([a-z]{3}[0-9]{2}|[0-9]{4}))?$
  * Fetches specific application numbers, or scans whole months, like md.py's
  * --app-no and --month. Numbers take priority when both are given.
  */
-export async function fetchApplications(input: { numbers?: string; months?: string }): Promise<ActionResult> {
+export async function fetchApplications(input: {
+  numbers?: string;
+  months?: string;
+  /** Replace stored records with LDA's current answer instead of only adding missing ones. */
+  refresh?: boolean;
+}): Promise<ActionResult> {
   if (!(await getAdmin())) return { ok: false, message: "You are not allowed to start pulls." };
 
   const numbers = (input.numbers ?? "").split(/[^0-9]+/).filter(Boolean);
@@ -147,7 +152,12 @@ export async function fetchApplications(input: { numbers?: string; months?: stri
 
   try {
     const message = numbers.length
-      ? await queueRun("applications", "manual", { app_numbers: numbers.join(",") }, `${numbers.length} application numbers`)
+      ? await queueRun(
+          "applications",
+          "manual",
+          { app_numbers: numbers.join(","), ...(input.refresh ? { refresh: "true" } : {}) },
+          `${numbers.length} application numbers${input.refresh ? ", refreshing stored records" : ""}`,
+        )
       : await queueRun(
           "applications",
           "manual",

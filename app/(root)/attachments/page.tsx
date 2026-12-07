@@ -72,7 +72,7 @@ export default async function AttachmentsPage({
                 <TableCell className="font-mono text-xs">{version.item.name}</TableCell>
                 <TableCell className="font-mono">
                   {version.application_number ? (
-                    <Link href={`/attachments?application=${version.application_number}`} className="text-primary">
+                    <Link href={`/applications/${version.application_number}`} className="text-primary">
                       {version.application_number}
                     </Link>
                   ) : (
