@@ -5,6 +5,7 @@ import { z } from "zod";
 import prisma from "@/lib/prisma";
 import { WORKERS } from "@/lib/pulls";
 import { isWorker } from "@/lib/pull-auth";
+import { ldaConnectionsPerJob } from "@/lib/settings";
 
 const LOG_LIMIT = 200_000;
 
@@ -193,5 +194,7 @@ export async function POST(request: NextRequest) {
       data: { status: "resolved", run_id: saved.id },
     });
   }
-  return NextResponse.json({ run_id: saved.id, inserted, catalogued });
+  // Application workers read their allowed number of parallel requests from every answer.
+  const concurrency = run.worker === "applications" ? await ldaConnectionsPerJob() : undefined;
+  return NextResponse.json({ run_id: saved.id, inserted, catalogued, concurrency });
 }

@@ -160,3 +160,12 @@ model AttachmentVersion {
   @@index([application_number])
   @@map("attachment_version")
 }
+
+// Small site-wide settings that workers read through the site.
+model Setting {
+  key        String   @id @db.VarChar(60)
+  value      String
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@map("setting")
+}
