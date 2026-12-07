@@ -13,6 +13,7 @@
  *   MODE                "pull" (default) or "retry"
  *   TRIGGER             "schedule" (default), "manual" or "retry"
  *   APP_NUMBERS         Specific application numbers, separated by commas or spaces (md.py --app-no)
+ *   REFRESH             "true" replaces stored records with what LDA returns now (for APP_NUMBERS)
  *   MONTHS              Months to scan in full, e.g. "2508-2610", "aug25" or "2601,2603" (md.py --month)
  *   LDA_STATUS_API_URL  Default https://lda.gop.pk/api/one-window-status
  *   DELAY_MS            Pause between requests, default 500
@@ -34,6 +35,7 @@ const MAX_MISSES = Number(process.env.MAX_MISSES ?? 100);
 const END_SLACK_DAYS = Number(process.env.END_SLACK_DAYS ?? 3);
 const MAX_REQUESTS = Number(process.env.MAX_REQUESTS ?? 5000);
 const DRY_RUN = process.env.DRY_RUN === "true";
+const REFRESH = process.env.REFRESH === "true";
 const BATCH = 50;
 const USER_AGENT = "Mozilla/5.0 (compatible; owc-application-worker/1.0)";
 
@@ -339,6 +341,7 @@ async function main() {
           message,
           log_append: log || undefined,
         },
+        refresh: REFRESH,
         applications: rows,
         errors: failures,
         resolved,

@@ -56,7 +56,9 @@ const bodySchema = z.object({
     /** Text appended to the stored log. */
     log_append: z.string().optional(),
   }),
-  /** Application records captured on this run. Existing numbers are left untouched. */
+  /** When true, application records replace what is stored instead of only filling gaps. */
+  refresh: z.boolean().default(false),
+  /** Application records captured on this run. Existing numbers are left untouched unless refresh is set. */
   applications: z.array(applicationSchema).max(1000).default([]),
   /** Files the attachment worker has stored. Known files are left untouched. */
   attachments: z.array(attachmentSchema).max(1000).default([]),
@@ -82,7 +84,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ message: "Invalid body", issues: parsed.error.issues }, { status: 400 });
   }
-  const { run, applications, attachments, errors, resolved } = parsed.data;
+  const { run, refresh, applications, attachments, errors, resolved } = parsed.data;
   const { id, log_append, ...fields } = run;
 
   const existing = id ? await prisma.pullRun.findUnique({ where: { id } }) : null;
@@ -96,9 +98,19 @@ export async function POST(request: NextRequest) {
     ? await prisma.pullRun.update({ where: { id: existing.id }, data: { ...fields, log } })
     : await prisma.pullRun.create({ data: { ...fields, log } });
 
-  const inserted = applications.length
-    ? (await prisma.application.createMany({ data: applications, skipDuplicates: true })).count
-    : 0;
+  let inserted = 0;
+  if (refresh) {
+    for (const application of applications) {
+      await prisma.application.upsert({
+        where: { application_number: application.application_number },
+        create: application,
+        update: application,
+      });
+      inserted++;
+    }
+  } else if (applications.length) {
+    inserted = (await prisma.application.createMany({ data: applications, skipDuplicates: true })).count;
+  }
 
   let catalogued = 0;
   if (attachments.length > 0) {

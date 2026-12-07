@@ -297,9 +297,7 @@ export default function ApplicationsTable() {
           const applicationNumber = String(value);
           return (
             <Button variant="outline" asChild>
-              <a href={ldaStatusUrl(applicationNumber)} target="_blank" rel="noopener noreferrer">
-                {applicationNumber}
-              </a>
+              <Link href={`/applications/${applicationNumber}`}>{applicationNumber}</Link>
             </Button>
           );
         }
