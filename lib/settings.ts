@@ -38,3 +38,29 @@ export async function ldaConnectionsPerJob() {
   ]);
   return Math.max(1, Math.floor(limit / Math.max(1, running)));
 }
+
+const COMPLETE_MONTHS = "complete_months";
+
+/**
+ * Months (YYMM) whose last application number has been confirmed. A finished month gets no
+ * new numbers, so scans skip the costly search for its end and only fill gaps.
+ */
+export async function getCompleteMonths(): Promise<number[]> {
+  try {
+    const row = await prisma.setting.findUnique({ where: { key: COMPLETE_MONTHS } });
+    const parsed: unknown = row ? JSON.parse(row.value) : [];
+    return Array.isArray(parsed) ? parsed.filter((m): m is number => Number.isInteger(m)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function addCompleteMonths(months: number[]) {
+  if (months.length === 0) return;
+  const all = [...new Set([...(await getCompleteMonths()), ...months])].sort((a, b) => a - b);
+  await prisma.setting.upsert({
+    where: { key: COMPLETE_MONTHS },
+    create: { key: COMPLETE_MONTHS, value: JSON.stringify(all) },
+    update: { value: JSON.stringify(all) },
+  });
+}

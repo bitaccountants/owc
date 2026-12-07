@@ -15,6 +15,7 @@
  *   TRIGGER             "schedule" (default), "manual" or "retry"
  *   APP_NUMBERS         Specific application numbers, separated by commas or spaces (md.py --app-no)
  *   REFRESH             "true" replaces stored records with what LDA returns now (for APP_NUMBERS)
+ *   RECHECK             "true" searches for the end of every month again, including months already confirmed
  *   MONTHS              Months to scan in full, e.g. "2508-2610", "aug25" or "2601,2603" (md.py --month)
  *   LDA_STATUS_API_URL  Default https://lda.gop.pk/api/one-window-status
  *   DELAY_MS            Pause after each request on a connection, default 500
@@ -47,6 +48,7 @@ const clampConnections = (value: number) => Math.min(Math.max(Math.floor(value) 
 let allowedConnections = clampConnections(Number(process.env.CONCURRENCY ?? 2));
 const connections = () => allowedConnections;
 const REFRESH = process.env.REFRESH === "true";
+const RECHECK = process.env.RECHECK === "true";
 const BATCH = 50;
 const USER_AGENT = "Mozilla/5.0 (compatible; owc-application-worker/1.0)";
 
@@ -156,6 +158,13 @@ export function endLooksEarly(prefix: number, latest: string | null, now = new D
   return behind > allowed
     ? `the latest application is dated ${latest.slice(0, 10)}, ${behind} working days before ${label}`
     : "";
+}
+
+/** True once the calendar month of a YYMM prefix has ended in Pakistan time. */
+export function monthIsOver(prefix: number, now = new Date()) {
+  const today = new Date(now.getTime() + 5 * 3_600_000);
+  const nextMonthStart = Date.UTC(2000 + Math.floor(prefix / 100), prefix % 100, 1);
+  return Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) >= nextMonthStart;
 }
 
 const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -370,6 +379,7 @@ async function main() {
   let resolved: string[] = [];
   let updates: { application_number: number; status: string; link: string | null; comments: string | null; issued_date: string | null }[] = [];
   let checked: number[] = [];
+  let monthsComplete: number[] = [];
   let log = "";
   let found = 0;
   let failed = 0;
@@ -410,6 +420,7 @@ async function main() {
         resolved,
         updates,
         checked,
+        months_complete: monthsComplete,
       }),
     });
     runId = result.run_id;
@@ -417,6 +428,7 @@ async function main() {
     rows = [];
     updates = [];
     checked = [];
+    monthsComplete = [];
     failures = [];
     resolved = [];
     log = "";
@@ -561,12 +573,21 @@ async function main() {
     }
 
     const months = parseMonths(process.env.MONTHS ?? "");
-    type Month = { prefix: number; first: number; last: number; existing: number[]; latest?: string | null };
+    type Month = {
+      prefix: number;
+      first: number;
+      last: number;
+      existing: number[];
+      latest?: string | null;
+      complete?: boolean;
+    };
     const work: { retry: number[]; months: Month[] } = explicit.length
       ? { retry: explicit, months: [] }
       : DRY_RUN
         ? { retry: [], months: months.map((prefix) => ({ prefix, first: prefix * 100000 + 1, last: prefix * 100000 + 99999, existing: [] })) }
-        : await site(`/api/pulls/work?mode=${MODE}${months.length ? `&months=${months.join(",")}` : ""}`);
+        : await site(
+            `/api/pulls/work?mode=${MODE}${months.length ? `&months=${months.join(",")}` : ""}${RECHECK ? "&recheck=1" : ""}`,
+          );
 
     say(`${work.retry.length} listed numbers, ${work.months.length} months to scan`);
     for (let index = 0; index < work.retry.length && requests < MAX_REQUESTS; ) {
@@ -588,7 +609,14 @@ async function main() {
     for (const month of work.months) {
       const existing = new Set(month.existing);
       const highest = month.existing.length ? Math.max(...month.existing) : 0;
-      say(`month ${month.prefix}: ${existing.size} already stored, scanning from ${month.first}`);
+      // A month whose end was confirmed earlier cannot grow; only numbers missing below its
+      // highest stored one are requested, which avoids about a hundred probes past the end.
+      const upTo = month.complete && highest ? highest : month.last;
+      say(
+        month.complete && highest
+          ? `month ${month.prefix}: end already confirmed, ${existing.size} stored; checking gaps only`
+          : `month ${month.prefix}: ${existing.size} already stored, scanning from ${month.first}`,
+      );
       let misses = 0;
       let firstMiss = 0;
       let lastGood = highest;
@@ -597,14 +625,15 @@ async function main() {
       let latest: string | null = month.latest ?? null;
       let foundHere = 0;
       let appNo = month.first;
-      while (appNo <= month.last && requests < MAX_REQUESTS) {
+      let endConfirmed = false;
+      while (appNo <= upTo && requests < MAX_REQUESTS) {
         // Take the next few numbers that are not stored and request them side by side.
         // Outcomes are then read in number order, so the stop rule works as it does one at a time.
         const width = connections();
         const order: { n: number; stored: boolean }[] = [];
         const batch: number[] = [];
         let cursor = appNo;
-        while (batch.length < width && cursor <= month.last) {
+        while (batch.length < width && cursor <= upTo) {
           const stored = existing.has(cursor);
           order.push({ n: cursor, stored });
           if (!stored) batch.push(cursor);
@@ -641,7 +670,10 @@ async function main() {
             // Second, independent check: a finished month's last application should be
             // dated near its end, and the current month's near today.
             const doubt = endLooksEarly(month.prefix, latest);
-            if (!doubt) break;
+            if (!doubt) {
+              endConfirmed = true;
+              break;
+            }
             if (++doubts > 2) {
               failed++;
               failures.push({ target: `month ${month.prefix}`, reason: "Month may be incomplete", detail: doubt });
@@ -659,7 +691,9 @@ async function main() {
         }
         if (rows.length + failures.length >= BATCH) await report("running");
       }
-      say(`month ${month.prefix}: ${foundHere} new`);
+      // Remember a finished month once its end has passed both checks.
+      if (endConfirmed && monthIsOver(month.prefix)) monthsComplete.push(month.prefix);
+      say(`month ${month.prefix}: ${foundHere} new${endConfirmed && monthIsOver(month.prefix) ? "; end confirmed" : ""}`);
       await report("running");
     }
 

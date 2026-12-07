@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { isWorker } from "@/lib/pull-auth";
+import { getCompleteMonths } from "@/lib/settings";
 
 const UNFINISHED_STATUSES = ["Pending", "In Process"];
 
@@ -55,6 +56,8 @@ export async function GET(request: NextRequest) {
     .filter((m) => Number.isInteger(m) && m >= 1001 && m <= 9912 && m % 100 >= 1 && m % 100 <= 12)
     .slice(0, 60);
   const months = [];
+  // "recheck=1" makes the worker search for the end of every month again.
+  const complete = request.nextUrl.searchParams.get("recheck") === "1" ? [] : await getCompleteMonths();
   if (mode !== "retry") {
     for (const prefix of asked.length ? asked : monthPrefixes(1)) {
       const first = prefix * 100000 + 1;
@@ -74,6 +77,8 @@ export async function GET(request: NextRequest) {
         existing: stored.map((row) => row.application_number),
         // Lets the worker judge whether a month really ended where the numbers stop.
         latest: newest._max.application_date?.toISOString() ?? null,
+        // The end of this month was confirmed on an earlier run; only gaps need requesting.
+        complete: complete.includes(prefix),
       });
     }
   }
