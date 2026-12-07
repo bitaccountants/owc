@@ -44,7 +44,18 @@ export async function GET(request: NextRequest) {
         where: { application_number: { gte: first, lte: last } },
         select: { application_number: true },
       });
-      months.push({ prefix, first, last, existing: stored.map((row) => row.application_number) });
+      const newest = await prisma.application.aggregate({
+        _max: { application_date: true },
+        where: { application_number: { gte: first, lte: last } },
+      });
+      months.push({
+        prefix,
+        first,
+        last,
+        existing: stored.map((row) => row.application_number),
+        // Lets the worker judge whether a month really ended where the numbers stop.
+        latest: newest._max.application_date?.toISOString() ?? null,
+      });
     }
   }
   return NextResponse.json({ retry, months });
