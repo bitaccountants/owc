@@ -10,7 +10,8 @@
  *   OWC_URL             Base URL of the OWC site (required unless DRY_RUN=true)
  *   PULL_INGEST_TOKEN   Worker token (required unless DRY_RUN=true)
  *   RUN_ID              Existing run to report into (set by "Run now")
- *   MODE                "pull" (default) or "retry"
+ *   MODE                "pull" (default), "retry", or "update" (re-check unfinished applications, as update.py did)
+ *   LIMIT               With MODE=update: how many applications to compare in one run, default 25000
  *   TRIGGER             "schedule" (default), "manual" or "retry"
  *   APP_NUMBERS         Specific application numbers, separated by commas or spaces (md.py --app-no)
  *   REFRESH             "true" replaces stored records with what LDA returns now (for APP_NUMBERS)
@@ -28,7 +29,9 @@ import { writeFileSync } from "node:fs";
 const API_URL = process.env.LDA_STATUS_API_URL ?? "https://lda.gop.pk/api/one-window-status";
 const OWC_URL = (process.env.OWC_URL ?? "").replace(/\/$/, "");
 const TOKEN = process.env.PULL_INGEST_TOKEN ?? "";
-const MODE = process.env.MODE === "retry" ? "retry" : "pull";
+const MODE = process.env.MODE === "retry" ? "retry" : process.env.MODE === "update" ? "update" : "pull";
+/** Statuses that mean LDA has not decided yet ("Pending" is the old site's wording). */
+const UNFINISHED = ["in process", "pending"];
 const TRIGGER = process.env.TRIGGER ?? (MODE === "retry" ? "retry" : "schedule");
 const DELAY_MS = Number(process.env.DELAY_MS ?? 500);
 const MAX_MISSES = Number(process.env.MAX_MISSES ?? 100);
@@ -243,7 +246,8 @@ export function mapPayload(appNo: number, payload: unknown): ApplicationRow {
 }
 
 async function fetchApplication(appNo: number): Promise<ApplicationRow> {
-  const url = `${API_URL}?newbpr=${appNo}`;
+  // Numbers from before 2025 have seven digits; LDA only finds those when app_no is sent as well.
+  const url = `${API_URL}?newbpr=${appNo}${appNo < 100_000_000 ? `&app_no=${appNo}` : ""}`;
   let lastError: unknown;
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
@@ -309,6 +313,8 @@ async function main() {
   let rows: ApplicationRow[] = [];
   let failures: Failure[] = [];
   let resolved: string[] = [];
+  let updates: { application_number: number; status: string; link: string | null; comments: string | null; issued_date: string | null }[] = [];
+  let checked: number[] = [];
   let log = "";
   let found = 0;
   let failed = 0;
@@ -321,6 +327,10 @@ async function main() {
   const report = async (status: string, message?: string) => {
     if (DRY_RUN) {
       rows = [];
+    updates = [];
+    checked = [];
+      updates = [];
+      checked = [];
       failures = [];
       resolved = [];
       log = "";
@@ -345,6 +355,8 @@ async function main() {
         applications: rows,
         errors: failures,
         resolved,
+        updates,
+        checked,
       }),
     });
     runId = result.run_id;
@@ -425,6 +437,65 @@ async function main() {
   try {
     await report("running");
     const explicit = (process.env.APP_NUMBERS ?? "").split(/[\s,;]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    if (MODE === "update") {
+      // update.py's job: ask LDA about unfinished applications and record the ones now decided.
+      const limit = Number(process.env.LIMIT ?? 25000);
+      const numbers: number[] = explicit.length
+        ? explicit
+        : DRY_RUN
+          ? []
+          : (await site(`/api/pulls/work?mode=update&limit=${limit}`)).update;
+      say(`${numbers.length} unfinished applications to compare with LDA`);
+      let decided = 0;
+      let unchanged = 0;
+      let unavailable = 0;
+      let hardFailures = 0;
+      for (const appNo of numbers) {
+        if (requests >= MAX_REQUESTS) break;
+        requests++;
+        try {
+          const row = await fetchApplication(appNo);
+          hardFailures = 0;
+          checked.push(appNo);
+          const status = (row.status ?? "").trim();
+          if (status && !UNFINISHED.includes(status.toLowerCase())) {
+            updates.push({
+              application_number: appNo,
+              status,
+              link: row.link,
+              comments: row.comments,
+              issued_date: row.issued_date,
+            });
+            decided++;
+            found = decided;
+            if (DRY_RUN) console.log(`${appNo}: ${status}, decided ${row.issued_date?.slice(0, 10) ?? "no date"}`);
+          } else {
+            unchanged++;
+          }
+        } catch (error) {
+          if (error instanceof NoData || error instanceof Incomplete) {
+            // LDA cannot supply this one now; move it to the back of the queue without raising an error.
+            hardFailures = 0;
+            unavailable++;
+            failed = unavailable;
+            checked.push(appNo);
+          } else {
+            const detail = error instanceof Error ? error.message : String(error);
+            say(`could not check ${appNo}: ${detail}`);
+            if (++hardFailures >= 15) throw new StructureChanged(`15 requests in a row failed; the last said: ${detail}`);
+          }
+        }
+        await sleep(DELAY_MS);
+        if (checked.length >= BATCH) {
+          if (requests % 1000 < BATCH) say(`${requests} compared: ${decided} decided, ${unchanged} still unfinished, ${unavailable} unavailable`);
+          await report("running");
+        }
+      }
+      say(`done: ${requests} compared, ${decided} decided, ${unchanged} still unfinished, ${unavailable} unavailable at LDA`);
+      await report("succeeded");
+      return;
+    }
+
     const months = parseMonths(process.env.MONTHS ?? "");
     type Month = { prefix: number; first: number; last: number; existing: number[]; latest?: string | null };
     const work: { retry: number[]; months: Month[] } = explicit.length

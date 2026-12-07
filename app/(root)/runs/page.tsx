@@ -3,7 +3,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import StatusBadge from "@/components/status-badge";
 import SetupNotice from "@/components/setup-notice";
 import FetchApplicationsForm from "@/components/fetch-applications-form";
-import { RunNowButton } from "@/components/pull-buttons";
+import { RunNowButton, UpdatePendingButton } from "@/components/pull-buttons";
 import { cn } from "@/lib/utils";
 import { WORKERS, WORKER_LABEL, formatDuration, getRuns } from "@/lib/pulls";
 
@@ -34,6 +34,7 @@ export default async function RunsPage({
               Run {WORKER_LABEL[w].toLowerCase()}
             </RunNowButton>
           ))}
+          <UpdatePendingButton />
         </div>
       </div>
 

@@ -60,6 +60,21 @@ const bodySchema = z.object({
   refresh: z.boolean().default(false),
   /** Application records captured on this run. Existing numbers are left untouched unless refresh is set. */
   applications: z.array(applicationSchema).max(1000).default([]),
+  /** Status changes found by the weekly update: only these four fields are written, as update.py did. */
+  updates: z
+    .array(
+      z.object({
+        application_number: z.number().int().positive(),
+        status: z.string().min(1).max(2000),
+        link: text(4000),
+        comments: text(20000),
+        issued_date: date,
+      }),
+    )
+    .max(1000)
+    .default([]),
+  /** Applications compared with LDA on this run, whether or not anything changed. */
+  checked: z.array(z.number().int().positive()).max(5000).default([]),
   /** Files the attachment worker has stored. Known files are left untouched. */
   attachments: z.array(attachmentSchema).max(1000).default([]),
   errors: z
@@ -84,7 +99,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ message: "Invalid body", issues: parsed.error.issues }, { status: 400 });
   }
-  const { run, refresh, applications, attachments, errors, resolved } = parsed.data;
+  const { run, refresh, applications, updates, checked, attachments, errors, resolved } = parsed.data;
   const { id, log_append, ...fields } = run;
 
   const existing = id ? await prisma.pullRun.findUnique({ where: { id } }) : null;
@@ -110,6 +125,16 @@ export async function POST(request: NextRequest) {
     }
   } else if (applications.length) {
     inserted = (await prisma.application.createMany({ data: applications, skipDuplicates: true })).count;
+  }
+
+  for (const { application_number, ...change } of updates) {
+    await prisma.application.updateMany({ where: { application_number }, data: change });
+  }
+  if (checked.length > 0) {
+    await prisma.application.updateMany({
+      where: { application_number: { in: checked } },
+      data: { checked_at: new Date() },
+    });
   }
 
   let catalogued = 0;

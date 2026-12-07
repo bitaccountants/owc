@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { isWorker } from "@/lib/pull-auth";
 
+const UNFINISHED_STATUSES = ["Pending", "In Process"];
+
 /** YYMM prefixes for the current month and the `back` months before it. */
 function monthPrefixes(back: number) {
   const now = new Date();
@@ -19,6 +21,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ message: "Unauthorized" }, { status: 401 });
   }
   const mode = request.nextUrl.searchParams.get("mode") ?? "pull";
+
+  // Update mode: unfinished applications past their due date, longest-unchecked first.
+  // This is update.py's selection, widened to the new site's "In Process" wording.
+  if (mode === "update") {
+    const limit = Math.min(Math.max(Number(request.nextUrl.searchParams.get("limit")) || 25000, 1), 100000);
+    const pending = await prisma.application.findMany({
+      where: {
+        status: { in: UNFINISHED_STATUSES, mode: "insensitive" },
+        due_date: { lt: new Date(), gt: new Date("2021-01-01") },
+        application_number: { not: null },
+      },
+      orderBy: [{ checked_at: { sort: "asc", nulls: "first" } }, { application_number: "asc" }],
+      select: { application_number: true },
+      take: limit,
+    });
+    return NextResponse.json({ update: pending.map((row) => row.application_number), retry: [], months: [] });
+  }
 
   // Retry targets: application numbers queued from the Errors page.
   const queued = await prisma.pullError.findMany({
