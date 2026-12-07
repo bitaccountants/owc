@@ -1,109 +1,161 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
-  output   = "../app/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 model User {
-  id            String   @id @default(cuid())
+  id            String    @id @default(uuid())
+  email         String    @unique
   name          String?
-  email         String?  @unique
-  emailVerified Boolean  @default(false)
+  emailVerified Boolean
   image         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  accounts    Account[]
-  credentials Credential[]
-  sessions    Session[]
-
-  role       String?
-  banned     Boolean?  @default(false)
-  banReason  String?
-  banExpires DateTime?
+  createdAt     DateTime
+  updatedAt     DateTime
+  accounts      Account[]
+  sessions      Session[]
 
   @@map("user")
 }
 
-model Account {
-  id                String    @id @default(cuid())
-  userId            String
-  provider          String?   @default("credentials")
-  providerAccountId String?
-  accessToken       String?
-  refreshToken      String?
-  expiresAt         DateTime?
-  tokenType         String?
-  scope             String?
-  idToken           String?
-  sessionState      String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  accountId             String
-  providerId            String
-  accessTokenExpiresAt  DateTime?
-  refreshTokenExpiresAt DateTime?
-  password              String?
-
-  @@unique([provider, providerAccountId])
-  @@index([userId])
-  @@map("account")
-}
-
-model Credential {
-  id         String   @id @default(cuid())
-  userId     String
-  provider   String
-  providerId String
-  password   String
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([provider, providerId])
-  @@map("credential")
-}
-
 model Session {
-  id        String   @id @default(cuid())
-  userId    String
+  id        String   @id
   expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime
+  updatedAt DateTime
   ipAddress String?
   userAgent String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token String
-
-  impersonatedBy String?
-
-  @@unique([token])
-  @@index([userId])
   @@map("session")
 }
 
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime
+  updatedAt             DateTime
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("account")
+}
+
 model Verification {
-  id         String   @id
+  id         String    @id
   identifier String
   value      String
   expiresAt  DateTime
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt  DateTime?
+  updatedAt  DateTime?
 
-  @@index([identifier])
   @@map("verification")
+}
+
+model Application {
+  id                 Int       @id @default(autoincrement())
+  full_name          String?   @db.VarChar(200)
+  father_name        String?   @db.VarChar(200)
+  identity_card      String?   @db.VarChar(50)
+  application_number Int?      @unique(map: "applications_application_number_key")
+  type               String?   @db.VarChar(100)
+  application_date   DateTime? @db.Timestamptz(6)
+  due_date           DateTime? @db.Timestamptz(6)
+  issued_date        DateTime? @db.Timestamptz(6)
+  property_number    String?
+  block              String?
+  society            String?
+  comments           String?
+  status             String?
+  link               String?
+  created_at         DateTime? @default(now()) @db.Timestamptz(6)
+
+  @@map("application")
+}
+
+model PullRun {
+  id           Int         @id @default(autoincrement())
+  worker       String      @db.VarChar(40)
+  trigger      String      @default("schedule") @db.VarChar(20)
+  status       String      @default("queued") @db.VarChar(20)
+  started_at   DateTime?   @db.Timestamptz(6)
+  finished_at  DateTime?   @db.Timestamptz(6)
+  new_count    Int         @default(0)
+  failed_count Int         @default(0)
+  message      String?
+  log          String?
+  external_url String?
+  created_at   DateTime    @default(now()) @db.Timestamptz(6)
+  errors       PullError[]
+
+  @@index([created_at])
+  @@map("pull_run")
+}
+
+model PullError {
+  id         Int      @id @default(autoincrement())
+  run_id     Int?
+  worker     String   @db.VarChar(40)
+  target     String
+  reason     String   @db.VarChar(100)
+  detail     String?
+  attempts   Int      @default(1)
+  status     String   @default("open") @db.VarChar(20)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  run        PullRun? @relation(fields: [run_id], references: [id], onDelete: SetNull)
+
+  @@unique([worker, target])
+  @@index([status])
+  @@map("pull_error")
+}
+
+// Attachment catalogue. Lives in the same database as applications so both
+// workers share one store, one run history and one error list.
+model AttachmentItem {
+  id              Int                 @id @default(autoincrement())
+  source_url      String              @unique
+  relative_path   String
+  name            String
+  source_size     BigInt?
+  source_modified String?             @db.VarChar(60)
+  first_seen      DateTime            @default(now()) @db.Timestamptz(6)
+  last_seen       DateTime            @default(now()) @db.Timestamptz(6)
+  versions        AttachmentVersion[]
+
+  @@index([name])
+  @@map("attachment_item")
+}
+
+model AttachmentVersion {
+  id                 Int            @id @default(autoincrement())
+  item_id            Int
+  sha256             String         @db.Char(64)
+  bytes              BigInt
+  media_type         String?        @db.VarChar(100)
+  // Where the bytes live, e.g. "github:<repo>@<commit>:<path>".
+  storage_ref        String?
+  // Application number read from the PDF watermark; links to application.application_number.
+  application_number Int?
+  scan_status        String         @default("pending") @db.VarChar(20)
+  review_state       String         @default("auto") @db.VarChar(20)
+  created_at         DateTime       @default(now()) @db.Timestamptz(6)
+  item               AttachmentItem @relation(fields: [item_id], references: [id], onDelete: Cascade)
+
+  @@unique([item_id, sha256])
+  @@index([application_number])
+  @@map("attachment_version")
 }
