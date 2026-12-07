@@ -1,0 +1,405 @@
+/**
+ * LDA application pull worker (TypeScript port of md.py's API mode).
+ *
+ * Fetches https://lda.gop.pk/api/one-window-status?newbpr=<application number>,
+ * maps each response to the 14 application columns and reports to the OWC site.
+ * The worker never talks to PostgreSQL: it reads its work list from
+ * GET /api/pulls/work and sends results to POST /api/pulls/ingest.
+ *
+ * Environment:
+ *   OWC_URL             Base URL of the OWC site (required unless DRY_RUN=true)
+ *   PULL_INGEST_TOKEN   Worker token (required unless DRY_RUN=true)
+ *   RUN_ID              Existing run to report into (set by "Run now")
+ *   MODE                "pull" (default) or "retry"
+ *   TRIGGER             "schedule" (default), "manual" or "retry"
+ *   APP_NUMBERS         Specific application numbers, separated by commas or spaces (md.py --app-no)
+ *   MONTHS              Months to scan in full, e.g. "2508-2610", "aug25" or "2601,2603" (md.py --month)
+ *   LDA_STATUS_API_URL  Default https://lda.gop.pk/api/one-window-status
+ *   DELAY_MS            Pause between requests, default 500
+ *   MAX_MISSES          Stop a month after this many unknown numbers in a row, default 40
+ *   MAX_REQUESTS        Upper bound on requests per run, default 5000
+ *   DRY_RUN             "true" prints mapped rows (names and identity numbers masked) and reports nothing
+ */
+
+import { writeFileSync } from "node:fs";
+
+const API_URL = process.env.LDA_STATUS_API_URL ?? "https://lda.gop.pk/api/one-window-status";
+const OWC_URL = (process.env.OWC_URL ?? "").replace(/\/$/, "");
+const TOKEN = process.env.PULL_INGEST_TOKEN ?? "";
+const MODE = process.env.MODE === "retry" ? "retry" : "pull";
+const TRIGGER = process.env.TRIGGER ?? (MODE === "retry" ? "retry" : "schedule");
+const DELAY_MS = Number(process.env.DELAY_MS ?? 500);
+const MAX_MISSES = Number(process.env.MAX_MISSES ?? 40);
+const MAX_REQUESTS = Number(process.env.MAX_REQUESTS ?? 5000);
+const DRY_RUN = process.env.DRY_RUN === "true";
+const BATCH = 50;
+const USER_AGENT = "Mozilla/5.0 (compatible; owc-application-worker/1.0)";
+
+export type ApplicationRow = {
+  application_number: number;
+  type: string | null;
+  application_date: string | null;
+  due_date: string | null;
+  property_number: string | null;
+  block: string | null;
+  society: string | null;
+  identity_card: string | null;
+  full_name: string | null;
+  father_name: string | null;
+  comments: string | null;
+  issued_date: string | null;
+  status: string | null;
+  link: string | null;
+};
+
+type Failure = { target: string; reason: string; detail?: string };
+class NoData extends Error {}
+/** LDA's own back end failed for this number; trying again at once does not help. */
+class Incomplete extends Error {}
+class StructureChanged extends Error {}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Collapses whitespace and treats the source's placeholders ("----", "N/A") as empty. */
+export function cleanText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  const text = String(value).replace(/ /g, " ").replace(/\s+/g, " ").trim();
+  if (!text || /^-+$/.test(text)) return "";
+  if (["N/A", "N.A.", "NULL", "NONE"].includes(text.toUpperCase())) return "";
+  return text;
+}
+
+/** LDA sends disposal comments base64-encoded; plain text is returned unchanged. */
+export function decodeBase64Text(value: unknown): string {
+  const text = cleanText(value);
+  if (!text || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return text;
+  const bytes = Buffer.from(text, "base64");
+  if (bytes.toString("base64").replace(/=+$/, "") !== text.replace(/=+$/, "")) return text;
+  return cleanText(bytes.toString("utf8"));
+}
+
+const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/** Parses DD-MON-YY, DD-MON-YYYY, DD/MM/YYYY and YYYY-MM-DD to midnight UTC. */
+export function parseDate(value: string): string | null {
+  const text = value.trim();
+  let y: number, m: number, d: number;
+  let match = /^(\d{1,2})-([A-Za-z]{3})-(\d{2}|\d{4})$/.exec(text);
+  if (match) {
+    d = Number(match[1]);
+    m = MONTHS.indexOf(match[2].toUpperCase());
+    y = Number(match[3]);
+    // Two-digit years follow Python's %y: 00-68 are 2000s, 69-99 are 1900s.
+    if (match[3].length === 2) y += y <= 68 ? 2000 : 1900;
+  } else if ((match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text))) {
+    [d, m, y] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])];
+  } else if ((match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text))) {
+    [y, m, d] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])];
+  } else {
+    return null;
+  }
+  const date = new Date(Date.UTC(y, m, d));
+  if (m < 0 || date.getUTCMonth() !== m || date.getUTCDate() !== d) return null;
+  return date.toISOString();
+}
+
+const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * Reads a month selection into YYMM prefixes. Accepts "2508", md.py's "aug25",
+ * lists ("2508,2510") and ranges ("2508-2610" or "aug25-oct26").
+ */
+export function parseMonths(input: string): number[] {
+  const one = (text: string) => {
+    const t = text.trim().toLowerCase();
+    const named = /^([a-z]{3})(\d{2})$/.exec(t);
+    if (named && MONTH_NAMES.includes(named[1])) return Number(named[2]) * 100 + MONTH_NAMES.indexOf(named[1]) + 1;
+    if (/^\d{4}$/.test(t) && Number(t.slice(2)) >= 1 && Number(t.slice(2)) <= 12) return Number(t);
+    throw new Error(`"${text}" is not a month. Use YYMM such as 2508, or a name such as aug25.`);
+  };
+  const result: number[] = [];
+  for (const part of input.split(/[\s,;]+/).filter(Boolean)) {
+    const [from, to] = part.split("-");
+    let month = one(from);
+    const end = to ? one(to) : month;
+    if (end < month) throw new Error(`Month range "${part}" runs backwards.`);
+    for (let guard = 0; month <= end && guard < 240; guard++) {
+      result.push(month);
+      month = month % 100 === 12 ? (Math.floor(month / 100) + 1) * 100 + 1 : month + 1;
+    }
+  }
+  return [...new Set(result)];
+}
+
+function first(application: Record<string, unknown>, ...keys: string[]) {
+  for (const key of keys) {
+    const value = cleanText(application[key]);
+    if (value) return value;
+  }
+  return "";
+}
+
+/** Maps an /api/one-window-status payload to the application columns, as md.py does. */
+export function mapPayload(appNo: number, payload: unknown): ApplicationRow {
+  if (payload && typeof payload === "object" && "_incomplete" in payload) {
+    throw new Incomplete("LDA could not read this application from its own system (incomplete data)");
+  }
+  if (!payload || typeof payload !== "object" || !("application" in payload)) {
+    throw new StructureChanged("Response has no application object");
+  }
+  const application = (payload as { application: unknown }).application as Record<string, unknown> | null;
+  if (!application || typeof application !== "object" || Object.keys(application).length === 0) {
+    throw new NoData("No application data");
+  }
+  if (cleanText(application.IS_ERR) === "1") {
+    throw new NoData(cleanText(application.ERR) || "Unknown application number");
+  }
+  if (!("APPLICATION_STATUS" in application) && !("APPLICATION_TYPE" in application)) {
+    throw new StructureChanged(`Unexpected application fields: ${Object.keys(application).join(", ")}`);
+  }
+
+  const links: string[] = [];
+  const { letters, challans } = payload as { letters?: unknown; challans?: unknown };
+  for (const letter of Array.isArray(letters) ? letters : []) {
+    const no = cleanText(letter?.LETTER_NO);
+    if (no) links.push(no);
+  }
+  for (const challan of Array.isArray(challans) ? challans : []) {
+    if (!challan || typeof challan !== "object") continue;
+    const value = first(challan, "C_NO", "CHALLAN_NO", "CHALLAN_ID", "CHALLAN_FILE", "LETTER_NO", "CID");
+    if (value) links.push(value);
+  }
+
+  const text = (value: string) => value || null;
+  const date = (value: string) => (value ? parseDate(value) : null);
+  const row: ApplicationRow = {
+    application_number: appNo,
+    type: text(first(application, "APPLICATION_TYPE")),
+    application_date: date(first(application, "APPLICATION_DATE")),
+    due_date: date(first(application, "DUE_DATE", "EST_DISPOSAL_DATE")),
+    property_number: text(first(application, "PLOT_NO")),
+    block: text(first(application, "BLOCK")),
+    society: text(first(application, "SCHEME_NAME")),
+    identity_card: text(first(application, "NIC_NO", "CNIC", "CNIC_NO").replace(/\D/g, "")),
+    full_name: text(first(application, "PERSON_NAME")),
+    father_name: text(first(application, "FATHER_HUSBAND_NAME", "FATHER_NAME", "HUSBAND_NAME")),
+    comments: text(decodeBase64Text(application.DISPOSAL_COMMENTS) || first(application, "COMMENTS")),
+    issued_date: date(first(application, "DISAPPROVED_ON", "APPROVED_ON", "ACT_DISPOSAL_DATE")),
+    status: text(first(application, "APPLICATION_STATUS")),
+    link: text(links.join(";")),
+  };
+  const { application_number: _, ...rest } = row;
+  if (Object.values(rest).every((value) => !value)) throw new NoData("All fields empty");
+  return row;
+}
+
+async function fetchApplication(appNo: number): Promise<ApplicationRow> {
+  const url = `${API_URL}?newbpr=${appNo}`;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (response.status === 429) {
+        // LDA is asking for a slower pace: wait well beyond the normal delay before trying again.
+        await sleep(30_000 * attempt);
+        throw new Error("HTTP 429 (rate limited)");
+      }
+      if (response.status >= 500) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw new StructureChanged(`HTTP ${response.status}`);
+      const body = await response.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        throw new StructureChanged("Response was not JSON (possibly a block page)");
+      }
+      return mapPayload(appNo, payload);
+    } catch (error) {
+      // An odd answer is retried like a network error: LDA sometimes returns one under load.
+      if (error instanceof NoData || error instanceof Incomplete) throw error;
+      lastError = error;
+      await sleep(1000 * attempt * attempt);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+async function site(path: string, init?: RequestInit) {
+  // The site may be restarting for a deployment; give it a few chances before giving up.
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      const response = await fetch(`${OWC_URL}${path}`, {
+        ...init,
+        headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (response.ok) return response.json();
+      const text = await response.text();
+      if (response.status < 500) throw new StructureChanged(`${path} answered HTTP ${response.status}: ${text.slice(0, 300)}`);
+      lastError = new Error(`${path} answered HTTP ${response.status}`);
+    } catch (error) {
+      if (error instanceof StructureChanged) throw error;
+      lastError = error;
+    }
+    await sleep(attempt * 10_000);
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+const stamp = () => new Date().toISOString().slice(11, 19);
+
+async function main() {
+  if (!DRY_RUN && (!OWC_URL || !TOKEN)) throw new Error("Set OWC_URL and PULL_INGEST_TOKEN, or DRY_RUN=true.");
+
+  let runId = process.env.RUN_ID ? Number(process.env.RUN_ID) : undefined;
+  const startedAt = new Date().toISOString();
+  let rows: ApplicationRow[] = [];
+  let failures: Failure[] = [];
+  let resolved: string[] = [];
+  let log = "";
+  let found = 0;
+  let failed = 0;
+  let requests = 0;
+  const say = (line: string) => {
+    console.log(line);
+    log += `${stamp()} ${line}\n`;
+  };
+
+  const report = async (status: string, message?: string) => {
+    if (DRY_RUN) {
+      rows = [];
+      failures = [];
+      resolved = [];
+      log = "";
+      return;
+    }
+    const result = await site("/api/pulls/ingest", {
+      method: "POST",
+      body: JSON.stringify({
+        run: {
+          id: runId,
+          worker: "applications",
+          trigger: TRIGGER,
+          status,
+          started_at: startedAt,
+          finished_at: status === "running" ? undefined : new Date().toISOString(),
+          new_count: found,
+          failed_count: failed,
+          message,
+          log_append: log || undefined,
+        },
+        applications: rows,
+        errors: failures,
+        resolved,
+      }),
+    });
+    runId = result.run_id;
+    if (process.env.RUN_ID_FILE && runId) writeFileSync(process.env.RUN_ID_FILE, String(runId));
+    rows = [];
+    failures = [];
+    resolved = [];
+    log = "";
+  };
+
+  /** Fetches one number. Returns "found", "missing" or "failed". */
+  let failuresInARow = 0;
+  const pull = async (appNo: number) => {
+    requests++;
+    try {
+      const row = await fetchApplication(appNo);
+      failuresInARow = 0;
+      rows.push(row);
+      resolved.push(String(appNo));
+      found++;
+      if (DRY_RUN) {
+        console.log(JSON.stringify({ ...row, full_name: "***", father_name: "***", identity_card: "***" }));
+      }
+      say(`saved ${appNo}`);
+      return "found";
+    } catch (error) {
+      if (error instanceof NoData) {
+        failuresInARow = 0;
+        return "missing";
+      }
+      failed++;
+      const detail = error instanceof Error ? error.message : String(error);
+      const reason =
+        error instanceof Incomplete ? "Incomplete at LDA" : error instanceof StructureChanged ? "Unexpected response" : "Request failed";
+      failures.push({ target: String(appNo), reason, detail });
+      say(`failed ${appNo}: ${detail}`);
+      // One bad answer is recorded and skipped; a long unbroken run of them means LDA has changed or is blocking.
+      if (++failuresInARow >= 15) {
+        throw new StructureChanged(`15 requests in a row failed; the last said: ${detail}`);
+      }
+      return "failed";
+    } finally {
+      await sleep(DELAY_MS);
+    }
+  };
+
+  try {
+    await report("running");
+    const explicit = (process.env.APP_NUMBERS ?? "").split(/[\s,;]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    const months = parseMonths(process.env.MONTHS ?? "");
+    type Month = { prefix: number; first: number; last: number; existing: number[] };
+    const work: { retry: number[]; months: Month[] } = explicit.length
+      ? { retry: explicit, months: [] }
+      : DRY_RUN
+        ? { retry: [], months: months.map((prefix) => ({ prefix, first: prefix * 100000 + 1, last: prefix * 100000 + 99999, existing: [] })) }
+        : await site(`/api/pulls/work?mode=${MODE}${months.length ? `&months=${months.join(",")}` : ""}`);
+
+    say(`${work.retry.length} listed numbers, ${work.months.length} months to scan`);
+    for (const appNo of work.retry) {
+      if (requests >= MAX_REQUESTS) break;
+      if ((await pull(appNo)) === "missing") {
+        failed++;
+        failures.push({ target: String(appNo), reason: "No data", detail: "LDA does not know this number" });
+      }
+      if (rows.length + failures.length >= BATCH) await report("running");
+    }
+
+    // Numbers run from 1 within each month with only small gaps, so a month is scanned
+    // upward, skipping what the database already has, until a long run of unknown numbers.
+    for (const month of work.months) {
+      const existing = new Set(month.existing);
+      const highest = month.existing.length ? Math.max(...month.existing) : 0;
+      say(`month ${month.prefix}: ${existing.size} already stored, scanning from ${month.first}`);
+      let misses = 0;
+      let foundHere = 0;
+      for (let appNo = month.first; appNo <= month.last && requests < MAX_REQUESTS; appNo++) {
+        if (existing.has(appNo)) {
+          misses = 0;
+          continue;
+        }
+        const outcome = await pull(appNo);
+        if (outcome === "found") {
+          misses = 0;
+          foundHere++;
+        } else if (outcome === "missing" && appNo > highest) {
+          // Gaps below a stored number are probed again whenever the month is scanned.
+          if (++misses >= MAX_MISSES) break;
+        }
+        if (rows.length + failures.length >= BATCH) await report("running");
+      }
+      say(`month ${month.prefix}: ${foundHere} new`);
+      await report("running");
+    }
+
+    if (requests >= MAX_REQUESTS) say(`request limit of ${MAX_REQUESTS} reached; the next run continues`);
+    say(`done: ${found} saved, ${failed} failed, ${requests} requests`);
+    await report(failed ? "partial" : "succeeded");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    say(`stopped: ${message}`);
+    await report("failed", message).catch((reportError) => console.error(reportError));
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("pull.mts")) {
+  await main();
+}

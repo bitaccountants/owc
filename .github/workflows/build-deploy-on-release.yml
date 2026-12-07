@@ -1,0 +1,38 @@
+name: Build & Deploy on Release
+
+on:
+  release:
+    types:
+      - published
+
+jobs:
+  build:
+    if: >
+      startsWith(github.ref, 'refs/tags/tv1.') ||
+      startsWith(github.ref, 'refs/tags/v1.')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.PAT }}
+
+      - name: Build & push image
+        uses: docker/build-push-action@v4
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/bitaccountants/owc:${{ github.ref_name }}
+            ghcr.io/bitaccountants/owc:latest

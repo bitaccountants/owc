@@ -1,0 +1,60 @@
+name: Create Release on Version Change
+
+# 🔑 Allow writing releases
+permissions:
+  contents: write
+  packages: write
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1️⃣ Checkout
+      - uses: actions/checkout@v3
+
+      # 2️⃣ (Optional) Log in to GHCR, if you need to push images here
+      - name: Log in to GHCR
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.PAT }}
+
+      # 3️⃣ Detect version change
+      - name: Detect version change
+        id: check
+        run: |
+          git fetch origin ${{ github.event.before }}
+          OLD=$(git show ${{ github.event.before }}:package.json | jq -r .version)
+          NEW=$(jq -r .version package.json)
+
+          echo "previous=$OLD" >> $GITHUB_OUTPUT
+          echo "current=$NEW"  >> $GITHUB_OUTPUT
+
+          if [ "$OLD" = "$NEW" ]; then
+            echo "changed=false" >> $GITHUB_ENV
+            exit 0
+          fi
+
+          if [[ "$NEW" == tv1.* || "$NEW" == v1.* ]]; then
+            echo "changed=true" >> $GITHUB_ENV
+            echo "tag=$NEW"     >> $GITHUB_ENV
+          else
+            echo "changed=false" >> $GITHUB_ENV
+          fi
+
+      # 4️⃣ Create real GitHub Release with a PAT so the `release` event fires
+      - name: Create GitHub release
+        if: env.changed == 'true'
+        uses: ncipollo/release-action@v1
+        with:
+          token: ${{ secrets.PAT }} # ← swap in your PAT here
+          tag: ${{ env.tag }}
+          name: Release ${{ env.tag }}
+          generateReleaseNotes: true

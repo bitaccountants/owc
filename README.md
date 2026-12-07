@@ -1,328 +1,267 @@
+<div align="center">
+  <strong>Next.js Admin Template built with TypeScript & Shadcn UI</strong><br />
+  A modern admin dashboard template using Next.js 15, Tailwind CSS v4, App Router, TypeScript, and Shadcn UI.
+</div>
+
+<br />
+
+<div align="center">
+  <a href="https://next-shadcn-admin-dashboard.vercel.app">View Demo</a>
+</div>
+
+<br />
+
 <p align="center">
-  <a href="https://github.com/chndrwali/nextjs-starter-kit">
-    <img src="./public/next.svg" width="250" alt="Next.js Logo" />
+  <a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Farhamkhnz%2Fnext-shadcn-admin-dashboard">
+    <img src="https://vercel.com/button" alt="Deploy with Vercel" />
   </a>
 </p>
 
-<h1 align="center">🚀 Next.js Starter Kit</h1>
+<br />
 
-<p align="center">
-  A production-ready, full-stack Next.js 16 boilerplate with authentication, database, file uploads, and type-safe APIs — all pre-configured so you can skip the setup and start building.
-</p>
+<div align="center">
+  <img src="https://github.com/arhamkhnz/next-shadcn-admin-dashboard/blob/main/media/dashboard.png?version=5" alt="Dashboard Screenshot" width="75%">
+</div>
 
-<p align="center">
-  <img src="https://img.shields.io/github/license/chndrwali/nextjs-starter-kit?style=flat-square&color=6366f1" alt="License" />
-  <img src="https://img.shields.io/github/stars/chndrwali/nextjs-starter-kit?style=flat-square&color=6366f1" alt="Stars" />
-  <img src="https://img.shields.io/github/forks/chndrwali/nextjs-starter-kit?style=flat-square&color=6366f1" alt="Forks" />
-</p>
+## Project Vision
 
-<p align="center">
-  <a href="#tech-stack">Tech Stack</a> •
-  <a href="#features">Features</a> •
-  <a href="#getting-started">Getting Started</a> •
-  <a href="#project-structure">Project Structure</a> •
-  <a href="#environment-variables">Environment Variables</a> •
-  <a href="#license">License</a>
-</p>
+The goal is to create an open-source admin template that includes multiple example screens, prebuilt sections, and thoughtfully designed UI patterns, all supported by a clean architecture and proper project setup.
 
----
+It aims to serve as a strong starting point for SaaS platforms, internal dashboards, and admin panels, with built-in support for multi-tenancy, RBAC, and feature-based scaling.
 
-## Tech Stack
+## Overview
 
-| Category           | Technology                                                              | Version |
-| ------------------ | ----------------------------------------------------------------------- | ------- |
-| **Framework**      | [Next.js](https://nextjs.org)                                           | 16      |
-| **Language**       | [TypeScript](https://typescriptlang.org)                                | 5       |
-| **UI Runtime**     | [React](https://react.dev) + React Compiler                             | 19      |
-| **Styling**        | [Tailwind CSS](https://tailwindcss.com)                                 | 4       |
-| **UI Components**  | [shadcn/ui](https://ui.shadcn.com) (New York)                           | Latest  |
-| **Authentication** | [Better Auth](https://www.better-auth.com)                              | 1.x     |
-| **Database ORM**   | [Prisma](https://prisma.io)                                             | 7       |
-| **Database**       | [PostgreSQL](https://www.postgresql.org) (Neon recommended)             | —       |
-| **API Layer**      | [tRPC](https://trpc.io)                                                 | 11      |
-| **Data Fetching**  | [TanStack React Query](https://tanstack.com/query)                      | 5       |
-| **File Uploads**   | [UploadThing](https://uploadthing.com)                                  | 7       |
-| **Form Handling**  | [React Hook Form](https://react-hook-form.com) + [Zod](https://zod.dev) | Latest  |
-| **Charts**         | [Recharts](https://recharts.org)                                        | 2       |
-| **Email**          | [Resend](https://resend.com) (pre-configured, commented)                | —       |
-| **Icons**          | [Lucide React](https://lucide.dev)                                      | Latest  |
-| **Fonts**          | Geist Sans & Geist Mono                                                 | —       |
+This project uses `Next.js 15 (App Router)`, `TypeScript`, `Tailwind CSS v4`, and `Shadcn UI` as the main stack.  
+It also includes `Zod` for validation, `ESLint` and `Prettier` for linting and formatting, and `Husky` for pre-commit hooks.  
 
-## Features
+This will support `React Hook Form`, `Zustand`, `TanStack Table`, and other related utilities, and will be added with upcoming screens. RBAC (Role-Based Access Control) with config-driven UI and multi-tenant UI support are also planned as part of the feature roadmap.
 
-### 🔐 Authentication (Better Auth)
+The current version uses the [Tweakcn Tangerine](https://tweakcn.com/) theme for UI.
 
-- **Email & Password** authentication with configurable password policy
-- **Admin plugin** — role-based access control out of the box
-- **Rate limiting** — brute-force and spam protection on auth endpoints
-- **Secure cookies** — `httpOnly`, `sameSite`, `secure` in production
-- **Session management** — cookie caching, configurable expiry
-- **Password reset** flow (Resend email template included, commented out)
-- Pre-built client exports: `signIn`, `signUp`, `signOut`, `useSession`, `changePassword`, `resetPassword`, `admin`
+> Looking for a **Next 14 + Tailwind CSS v3** version instead?  
+> Check out the [`archive/next14-tailwindv3`](https://github.com/arhamkhnz/next-shadcn-admin-dashboard/tree/archive/next14-tailwindv3) branch.  
+> This branch uses a different color theme and is not actively maintained, though I'm trying to keep it updated with the latest changes and screens.
 
-### 🗄️ Database (Prisma + PostgreSQL)
+## Screens
 
-- **Prisma 7** with the new `PrismaPg` driver adapter for connection pooling
-- Pre-defined schema: `User`, `Account`, `Credential`, `Session`, `Verification`
-- Admin fields: `role`, `banned`, `banReason`, `banExpires`
-- Generated client output to `app/generated/prisma` (git-ignored)
-- Migration-ready setup
+✅ Available  
+🚧 Coming Soon
 
-### ⚡ Type-Safe API (tRPC v11)
+### Dashboards
+- ✅ Default
+- 🚧 CRM
+- 🚧 Analytics
+- 🚧 eCommerce
+- 🚧 Academy
+- 🚧 Logistics
 
-- `baseProcedure` — public endpoints
-- `protectedProcedure` — requires authentication (auto-injects user session)
-- `adminProcedure` — requires `admin` role
-- **Server-side prefetching** with `HydrationBoundary` for zero-waterfall SSR
-- **SuperJSON** transformer for Date, Map, Set serialization
-- Configured `TRPCReactProvider` with singleton query client
+### Pages
+- 🚧 Email
+- 🚧 Chat
+- 🚧 Calendar
+- 🚧 Kanban
+- 🚧 Invoice
+- 🚧 Users
+- 🚧 Roles
+- ✅ Authentication
 
-### 📁 File Uploads (UploadThing)
+## Colocation File System Architecture
 
-- 4 pre-configured file routes:
-  - `productImage` — single image (4MB, auth required)
-  - `productImages` — multiple images up to 5 (4MB each, auth required)
-  - `pdfUploader` — single PDF (4MB, auth required)
-  - `publicImage` — single image (4MB, no auth)
-- Ready-to-use components: `UploadButton`, `UploadDropzone`, `useUploadThing`
+The project follows a colocation-first file structure using the App Router. Feature-specific pages live alongside their components to maintain separation of concerns and reduce cross-import complexity.
 
-### 🎨 UI & UX
+```txt
+src/
+├── app/                      # Next.js App Router entry
+│   ├── (external)/           # Public pages (e.g., marketing, feedback)
+│
+│   ├── (main)/               # Main application layout
+│   │   ├── dashboard/
+│   │   │   ├── layout.tsx    # Shared layout for dashboard routes
+│   │   │   ├── default/      # Default overview dashboard
+│   │   │   │   ├── components/
+│   │   │   │   └── page.tsx
+│   │   │   ├── ecommerce/
+│   │   │   │   ├── components/
+│   │   │   │   └── page.tsx
+│   │   │   ├── email/
+│   │   │   │   ├── components/
+│   │   │   │   └── page.tsx
+│   │   │   ├── users/
+│   │   │   │   ├── components/
+│   │   │   │   └── page.tsx
+│   │   │   ├── profile/
+│   │   │   │   ├── components/
+│   │   │   │   └── page.tsx
+│   ├── auth/                  # Auth section
+│   │   ├── layout.tsx  
+│   │   ├── login/
+│   │   │   ├── components/
+│   │   │   └── page.tsx
+│   │   ├── register/
+│   │   │   ├── components/
+│   │   │   └── page.tsx
+│   │   ├── components/        # Shared auth components (e.g., buttons)
+│
+├── components/
+│   ├── ui/                    # Reusable UI primitives (button, input, etc.)
+│   ├── common/                # Shared layout/global components used across multiple areas
+│
+├── middleware.ts              # Middleware for handling auth/redirects
+├── navigation/                # Navigation config for sidebar
+├── hooks/                     # Custom React hooks
+├── utils/                     # Utility/helper functions
+├── server/                    # Server-only functions and server actions
+├── config/                    # Project-wide configuration (e.g. theme, layout)
+├── constants/                 # Static values like roles, app-level enums, routes, dummy data
+```
 
-- **56+ shadcn/ui components** pre-installed (New York style)
-- **Tailwind CSS v4** with CSS variables and `tw-animate-css`
-- **React Compiler** enabled for automatic memoization
-- **next-themes** for dark/light mode support
-- **Sonner** for toast notifications
-- **Embla Carousel** for carousels
-- **Vaul** for drawer components
-- **Recharts** for data visualization
-- **react-resizable-panels** for resizable layouts
-- **react-day-picker** for date pickers
-- **cmdk** for command palette
-- **input-otp** for OTP inputs
-- **CVA + clsx + tailwind-merge** for class utilities
-
-### 🛠️ Custom Hooks
-
-- `useCurrentUser()` — reactive current user state (client)
-- `getSession()` — server-side session retrieval
-- `useDebounce()` — debounce values
-- `useMobile()` — responsive breakpoint detection
-
----
+If you want to dive deeper into this architecture pattern, check out [this repo](https://github.com/arhamkhnz/next-colocation-template).
 
 ## Getting Started
 
-### Prerequisites
+To set up and run this admin dashboard locally, follow these steps:
 
-- **Node.js** ≥ 20
-- **npm**, **pnpm**, or **yarn**
-- A PostgreSQL database (we recommend [Neon](https://neon.com/) — free tier available)
-- An [UploadThing](https://uploadthing.com/) account (for file uploads)
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/arhamkhnz/next-shadcn-admin-dashboard.git
+   ```
+   
+2. **Install dependencies**
+   ```bash
+    npm install
+   ```
+   > While installing, you may be prompted to use the `--force` or `--legacy-peer-deps` flag.  
+   > This is expected and safe — it’s due to a dependency from the Shadcn registry that references a breaking library version.
 
-### 1. Clone & Install
+3. **Start the development server**
+   ```bash
+   npm run dev
+   ```
 
-```bash
-git clone https://github.com/chndrwali/nextjs-starter-kit.git
-cd nextjs-starter-kit
-npm install
-```
+Once running, the app will be available at [http://localhost:3000](http://localhost:3000)
 
-### 2. Set Up Prisma
-
-Initialize Prisma client and run migrations:
-
-```bash
-npx prisma init --db --output ../app/generated/prisma
-npx prisma generate
-npx prisma migrate dev
-```
-
-### 3. Generate Better Auth Secret
-
-```bash
-npx @better-auth/cli@latest secret
-```
-
-Copy the generated secret into your `.env` file.
-
-### 4. Configure Environment Variables
-
-Copy the example env file and fill in your values:
-
-```bash
-cp .env.example .env
-```
-
-```env
-# Auth Secret (generated in step 3)
-BETTER_AUTH_SECRET=your_generated_secret_here
-BETTER_AUTH_URL=http://localhost:3000
-
-# Resend (for emails — optional)
-RESEND_API_KEY=re_xxxxxxxxxxxxx
-
-# Public URL
-NEXT_PUBLIC_URL=http://localhost:3000
-
-# Database (get this from https://neon.com/)
-DATABASE_URL="postgresql://user:password@ep-xxxx.region.aws.neon.tech/dbname?sslmode=require"
-
-# UploadThing (get this from https://uploadthing.com/)
-UPLOADTHING_TOKEN='your_uploadthing_token'
-```
-
-#### Where to get each value:
-
-| Variable             | Source                                                                                  |
-| -------------------- | --------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET` | Run `npx @better-auth/cli@latest secret`                                                |
-| `DATABASE_URL`       | Create a free database at [neon.com](https://neon.com/) → copy the connection string    |
-| `UPLOADTHING_TOKEN`  | Sign up at [uploadthing.com](https://uploadthing.com/) → create an app → copy the token |
-| `RESEND_API_KEY`     | Sign up at [resend.com](https://resend.com/) → API Keys → create key _(optional)_       |
-
-### 5. Run Development Server
-
-```bash
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) to see your app.
 
 ---
 
-## Project Structure
-
-```
-.
-├── app/
-│   ├── (auth)/              # Auth route group (login, register)
-│   │   ├── login/
-│   │   ├── register/
-│   │   └── layout.tsx
-│   ├── api/
-│   │   ├── auth/[...all]/   # Better Auth catch-all handler
-│   │   ├── trpc/[trpc]/     # tRPC API handler
-│   │   └── uploadthing/     # UploadThing route handler + file router
-│   ├── generated/prisma/    # Prisma generated client (git-ignored)
-│   ├── globals.css          # Tailwind CSS + design tokens
-│   ├── layout.tsx           # Root layout (Geist fonts)
-│   └── page.tsx             # Home page
-├── components/
-│   ├── ui/                  # 56+ shadcn/ui components
-│   └── uploadthing.ts       # UploadThing component exports
-├── hooks/
-│   ├── get-session.ts       # Server-side session helper
-│   ├── use-current-user.ts  # Client-side current user hook
-│   ├── use-debounce.ts      # Debounce hook
-│   └── use-mobile.ts        # Mobile breakpoint hook
-├── lib/
-│   ├── auth.ts              # Better Auth server config
-│   ├── auth-client.ts       # Better Auth client exports
-│   ├── config-env.ts        # Centralized env config
-│   ├── prisma.ts            # Prisma client singleton
-│   └── utils.ts             # Utility functions (cn)
-├── prisma/
-│   ├── migrations/          # Database migrations
-│   └── schema.prisma        # Prisma schema
-├── trpc/
-│   ├── client.tsx           # tRPC client provider + React Query setup
-│   ├── init.ts              # tRPC procedures (base, protected, admin)
-│   ├── query-client.ts      # TanStack Query client factory
-│   ├── routers/
-│   │   └── _app.ts          # Root tRPC router
-│   └── server.tsx           # Server-side tRPC caller + prefetch helpers
-├── .env.example             # Environment variable template
-├── components.json          # shadcn/ui configuration
-├── next.config.ts           # Next.js config (React Compiler enabled)
-├── prisma.config.ts         # Prisma config (datasource URL)
-├── tailwind v4              # (configured via postcss + globals.css)
-└── tsconfig.json            # TypeScript config
-```
+> [!IMPORTANT]  
+> This project is frequently updated. If you’re working from a fork or previously cloned copy, check for the latest changes before syncing. Some updates may include breaking changes.
 
 ---
 
-## Adding tRPC Routers
+Feel free to open issues, feature requests, or start a discussion if you'd like to contribute or suggest improvements.
 
-Create a new router in `trpc/routers/`:
+**Happy building!**
 
-```typescript
-// trpc/routers/example.ts
-import { z } from "zod/v4";
-import {
-  createTRPCRouter,
-  baseProcedure,
-  protectedProcedure,
-} from "@/trpc/init";
+## Bit Accountants 
 
-export const exampleRouter = createTRPCRouter({
-  // Public query
-  hello: baseProcedure
-    .input(z.object({ name: z.string() }))
-    .query(({ input }) => {
-      return { greeting: `Hello, ${input.name}!` };
-    }),
 
-  // Protected mutation (requires auth)
-  create: protectedProcedure
-    .input(z.object({ title: z.string() }))
-    .mutation(({ ctx, input }) => {
-      // ctx.auth contains the user session
-      console.log("User:", ctx.auth.user.id);
-      return { success: true };
-    }),
-});
-```
+* "Digital First, National Reach, Global Impact"
+* "Embracing Technology, Expanding Horizons, Driving Global Success"
+* "Innovating Locally, Scaling Nationally, Impacting Globally"
+* "Digitally Driven, Nationally Trusted, Globally Connected"
+* "Harnessing the Digital Age for National and Global Success"
+* "From Local Roots to Global Reach, Bit Accountants"
 
-Register it in `trpc/routers/_app.ts`:
 
-```typescript
-import { createTRPCRouter } from "@/trpc/init";
-import { exampleRouter } from "./example";
-
-export const appRouter = createTRPCRouter({
-  example: exampleRouter,
-});
-
-export type AppRouter = typeof appRouter;
-```
-
----
-
-## Customization
-
-### Enabling Email (Resend)
-
-1. Uncomment the Resend import and email logic in `lib/auth.ts`
-2. Add your `RESEND_API_KEY` to `.env`
-3. Set `requireEmailVerification: true` in the auth config
-
-### Adding shadcn/ui Components
+### Build docker image 
 
 ```bash
-npx shadcn@latest add [component-name]
+
+docker build --no-cache -t bit:1.0 .
+
 ```
 
-### Adding New File Upload Routes
+Ubuntu
 
-Edit `app/api/uploadthing/core.ts` to add new file routes following the existing pattern.
+```bash
+$token = "<GITHUB_TOKEN>"
+$token | docker login ghcr.io -u bitaccountants --password-stdin
+```
+Windows
 
----
+```bash
+echo <GITHUB_TOKEN> | docker login ghcr.io -u bitaccountants --password-stdin
+```
 
-## Deployment
+```bash
+docker tag companies-house:latest ghcr.io/bitaccountants/companies-house:latest
+```
 
-This starter is optimized for deployment on [Vercel](https://vercel.com):
+```bash
+docker push ghcr.io/bitaccountants/companies-house:latest
+```
 
-1. Push your repo to GitHub
-2. Import the project on [vercel.com](https://vercel.com)
-3. Add all environment variables from `.env.example`
-4. Update `BETTER_AUTH_URL` and `NEXT_PUBLIC_URL` to your production domain
-5. Deploy 🚀
+https://github.com/bitaccountants?tab=packages
 
----
+```bash
+echo <GITHUB_TOKEN> | docker login ghcr.io -u bitaccountants --password-stdin
+docker pull ghcr.io/bitaccountants/bit:1.0
+```
 
-## License
+### First, run the development server:
 
-This project is licensed under the [MIT License](LICENSE).
+```bash
+docker run -d -e DATABASE_URL=postgresql://postgres:<PASSWORD>@127.0.0.1:8888/bit -e AUTH_GOOGLE_ID=<REDACTED> -e AUTH_GOOGLE_SECRET=<REDACTED> -e AUTH_SECRET=<REDACTED> -e NEXTAUTH_URL=http://localhost:4000 -e AUTH_TRUST_HOST=http://localhost:4000 -p 4000:4000 --name bit_app bit:1.0
+```
 
-**Created by [Candra Wali Sanjaya](https://github.com/chndrwali)**
+### Run the production server:
+
+```bash
+docker run -d -e DATABASE_URL=postgresql://postgres:<PASSWORD>@ms.jutt.family:8888/bit -e AUTH_GOOGLE_ID=<REDACTED> -e AUTH_GOOGLE_SECRET=<REDACTED> -e AUTH_SECRET=<REDACTED> -e NEXTAUTH_URL=http://localhost:4000 -e AUTH_TRUST_HOST=http://localhost:3000 -p 4000:4000 --name bit_app bit:1.0## Bit Accountants 
+
+
+* "Digital First, National Reach, Global Impact"
+* "Embracing Technology, Expanding Horizons, Driving Global Success"
+* "Innovating Locally, Scaling Nationally, Impacting Globally"
+* "Digitally Driven, Nationally Trusted, Globally Connected"
+* "Harnessing the Digital Age for National and Global Success"
+* "From Local Roots to Global Reach, Bit Accountants"
+
+
+### Build docker image 
+
+```bash
+
+docker build --no-cache -t bit:1.0 .
+
+```
+
+Ubuntu
+
+```bash
+$token = "<GITHUB_TOKEN>"
+$token | docker login ghcr.io -u bitaccountants --password-stdin
+```
+Windows
+
+```bash
+echo <GITHUB_TOKEN> | docker login ghcr.io -u bitaccountants --password-stdin
+```
+
+```bash
+docker tag bit:1.0 ghcr.io/bitaccountants/bit:1.0
+```
+
+```bash
+docker push ghcr.io/bitaccountants/bit:1.0
+```
+
+https://github.com/bitaccountants?tab=packages
+
+```bash
+echo <GITHUB_TOKEN> | docker login ghcr.io -u bitaccountants --password-stdin
+docker pull ghcr.io/bitaccountants/bit:1.0
+```
+
+### First, run the development server:
+
+```bash
+docker run -d -e DATABASE_URL=postgresql://postgres:<PASSWORD>@127.0.0.1:8888/bit -e AUTH_GOOGLE_ID=<REDACTED> -e AUTH_GOOGLE_SECRET=<REDACTED> -e AUTH_SECRET=<REDACTED> -e NEXTAUTH_URL=http://localhost:4000 -e AUTH_TRUST_HOST=http://localhost:4000 -p 4000:4000 --name bit_app bit:1.0
+```
+
+### Run the production server:
+
+```bash
+docker run -d -e DATABASE_URL=postgresql://postgres:<PASSWORD>@ms.jutt.family:8888/bit -e AUTH_GOOGLE_ID=<REDACTED> -e AUTH_GOOGLE_SECRET=<REDACTED> -e AUTH_SECRET=<REDACTED> -e NEXTAUTH_URL=http://localhost:4000 -e AUTH_TRUST_HOST=http://localhost:3000 -p 4000:4000 --name bit_app bit:1.0
+
+gihub action always deploy via deplo.sh
