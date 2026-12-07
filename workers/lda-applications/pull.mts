@@ -337,8 +337,6 @@ async function main() {
   const report = async (status: string, message?: string) => {
     if (DRY_RUN) {
       rows = [];
-    updates = [];
-    checked = [];
       updates = [];
       checked = [];
       failures = [];
@@ -370,15 +368,18 @@ async function main() {
       }),
     });
     runId = result.run_id;
+    if (process.env.RUN_ID_FILE && runId) writeFileSync(process.env.RUN_ID_FILE, String(runId));
+    rows = [];
+    updates = [];
+    checked = [];
+    failures = [];
+    resolved = [];
+    log = "";
+    // Said after the log is cleared, so the line reaches the site with the next report.
     if (typeof result.concurrency === "number" && clampConnections(result.concurrency) !== allowedConnections) {
       allowedConnections = clampConnections(result.concurrency);
       say(`using up to ${allowedConnections} connection${allowedConnections === 1 ? "" : "s"} to LDA`);
     }
-    if (process.env.RUN_ID_FILE && runId) writeFileSync(process.env.RUN_ID_FILE, String(runId));
-    rows = [];
-    failures = [];
-    resolved = [];
-    log = "";
   };
 
   /** Fetches one number. Returns "found", "missing" or "failed". */
