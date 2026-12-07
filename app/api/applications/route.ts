@@ -134,9 +134,11 @@ export async function POST(request: NextRequest) {
       where: whereClause,
       skip: (page - 1) * pageSize,
       take: pageSize,
-      orderBy: {
-        [safeSortBy]: safeSortOrder,
-      },
+      // Rows without a value in the sort column go last in either direction, then newest first.
+      orderBy: [
+        { [safeSortBy]: { sort: safeSortOrder, nulls: "last" } },
+        { id: "desc" },
+      ],
       select,
     });
 
