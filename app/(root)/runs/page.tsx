@@ -3,6 +3,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import StatusBadge from "@/components/status-badge";
 import SetupNotice from "@/components/setup-notice";
 import FetchApplicationsForm from "@/components/fetch-applications-form";
+import LdaConnections from "@/components/lda-connections";
+import { LDA_CONNECTIONS_MAX, getLdaConnections } from "@/lib/settings";
 import { RunNowButton, UpdatePendingButton } from "@/components/pull-buttons";
 import { cn } from "@/lib/utils";
 import { WORKERS, WORKER_LABEL, formatDuration, getRuns } from "@/lib/pulls";
@@ -19,7 +21,7 @@ export default async function RunsPage({
 }) {
   const { worker } = await searchParams;
   const selected = WORKERS.find((w) => w === worker);
-  const runs = await getRuns(100, selected);
+  const [runs, connections] = await Promise.all([getRuns(100, selected), getLdaConnections()]);
   const filters = [{ href: "/runs", label: "All", active: !selected }].concat(
     WORKERS.map((w) => ({ href: `/runs?worker=${w}`, label: WORKER_LABEL[w], active: selected === w })),
   );
@@ -41,6 +43,8 @@ export default async function RunsPage({
       {!runs.ready && <SetupNotice />}
 
       <FetchApplicationsForm />
+
+      <LdaConnections value={connections} max={LDA_CONNECTIONS_MAX} />
 
       <div className="flex gap-1.5 text-sm">
         {filters.map((filter) => (

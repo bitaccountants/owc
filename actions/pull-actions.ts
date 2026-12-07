@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import { getAdmin } from "@/lib/admin";
 import { WORKERS, WORKER_LABEL } from "@/lib/pulls";
+import { LDA_CONNECTIONS_MAX, setLdaConnections } from "@/lib/settings";
 
 type ActionResult = { ok: boolean; message: string };
 
@@ -185,6 +186,21 @@ export async function updatePending(): Promise<ActionResult> {
     return { ok: true, message };
   } catch (error) {
     refresh();
+    return failure(error);
+  }
+}
+
+/** Sets how many requests may be open to LDA at once, across all running application jobs. */
+export async function setConnections(value: number): Promise<ActionResult> {
+  if (!(await getAdmin())) return { ok: false, message: "You are not allowed to change this." };
+  if (!Number.isInteger(value) || value < 1 || value > LDA_CONNECTIONS_MAX) {
+    return { ok: false, message: `Choose a number from 1 to ${LDA_CONNECTIONS_MAX}.` };
+  }
+  try {
+    const saved = await setLdaConnections(value);
+    refresh();
+    return { ok: true, message: `Up to ${saved} connection${saved === 1 ? "" : "s"} to LDA at once.` };
+  } catch (error) {
     return failure(error);
   }
 }

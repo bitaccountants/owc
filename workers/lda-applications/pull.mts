@@ -17,7 +17,8 @@
  *   REFRESH             "true" replaces stored records with what LDA returns now (for APP_NUMBERS)
  *   MONTHS              Months to scan in full, e.g. "2508-2610", "aug25" or "2601,2603" (md.py --month)
  *   LDA_STATUS_API_URL  Default https://lda.gop.pk/api/one-window-status
- *   DELAY_MS            Pause between requests, default 500
+ *   DELAY_MS            Pause after each request on a connection, default 500
+ *   CONCURRENCY         Parallel requests until the site sends this job its share, 1 to 5, default 2
  *   MAX_MISSES          Unknown numbers in a row before a month is considered finished, default 100
  *   END_SLACK_DAYS      Working days the latest application may trail the month end (or today), default 3
  *   MAX_REQUESTS        Upper bound on requests per run, default 5000
@@ -38,6 +39,13 @@ const MAX_MISSES = Number(process.env.MAX_MISSES ?? 100);
 const END_SLACK_DAYS = Number(process.env.END_SLACK_DAYS ?? 3);
 const MAX_REQUESTS = Number(process.env.MAX_REQUESTS ?? 5000);
 const DRY_RUN = process.env.DRY_RUN === "true";
+
+// Parallel requests to LDA. The site hands each job its share of one overall limit (at most 5),
+// so jobs running side by side never exceed it together. CONCURRENCY applies until the site answers.
+const clampConnections = (value: number) => Math.min(Math.max(Math.floor(value) || 1, 1), 5);
+let allowedConnections = clampConnections(Number(process.env.CONCURRENCY ?? 2));
+let cooldownUntil = 0;
+const connections = () => (Date.now() < cooldownUntil ? 1 : allowedConnections);
 const REFRESH = process.env.REFRESH === "true";
 const BATCH = 50;
 const USER_AGENT = "Mozilla/5.0 (compatible; owc-application-worker/1.0)";
@@ -257,6 +265,8 @@ async function fetchApplication(appNo: number): Promise<ApplicationRow> {
       });
       if (response.status === 429) {
         // LDA is asking for a slower pace: wait well beyond the normal delay before trying again.
+        if (Date.now() > cooldownUntil) console.log("LDA says too many requests; using one connection for ten minutes");
+        cooldownUntil = Date.now() + 600_000;
         await sleep(30_000 * attempt);
         throw new Error("HTTP 429 (rate limited)");
       }
@@ -360,6 +370,10 @@ async function main() {
       }),
     });
     runId = result.run_id;
+    if (typeof result.concurrency === "number" && clampConnections(result.concurrency) !== allowedConnections) {
+      allowedConnections = clampConnections(result.concurrency);
+      say(`using up to ${allowedConnections} connection${allowedConnections === 1 ? "" : "s"} to LDA`);
+    }
     if (process.env.RUN_ID_FILE && runId) writeFileSync(process.env.RUN_ID_FILE, String(runId));
     rows = [];
     failures = [];
@@ -369,13 +383,13 @@ async function main() {
 
   /** Fetches one number. Returns "found", "missing" or "failed". */
   let failuresInARow = 0;
-  let lastFoundDate: string | null = null;
+  const foundDates = new Map<number, string>();
   const pull = async (appNo: number) => {
     requests++;
     try {
       const row = await fetchApplication(appNo);
       failuresInARow = 0;
-      lastFoundDate = row.application_date;
+      if (row.application_date) foundDates.set(appNo, row.application_date);
       rows.push(row);
       resolved.push(String(appNo));
       found++;
@@ -450,8 +464,7 @@ async function main() {
       let unchanged = 0;
       let unavailable = 0;
       let hardFailures = 0;
-      for (const appNo of numbers) {
-        if (requests >= MAX_REQUESTS) break;
+      const checkOne = async (appNo: number) => {
         requests++;
         try {
           const row = await fetchApplication(appNo);
@@ -486,6 +499,11 @@ async function main() {
           }
         }
         await sleep(DELAY_MS);
+      };
+      for (let index = 0; index < numbers.length && requests < MAX_REQUESTS; ) {
+        const batch = numbers.slice(index, index + connections());
+        index += batch.length;
+        await Promise.all(batch.map(checkOne));
         if (checked.length >= BATCH) {
           if (requests % 1000 < BATCH) say(`${requests} compared: ${decided} decided, ${unchanged} still unfinished, ${unavailable} unavailable`);
           await report("running");
@@ -505,12 +523,17 @@ async function main() {
         : await site(`/api/pulls/work?mode=${MODE}${months.length ? `&months=${months.join(",")}` : ""}`);
 
     say(`${work.retry.length} listed numbers, ${work.months.length} months to scan`);
-    for (const appNo of work.retry) {
-      if (requests >= MAX_REQUESTS) break;
-      if ((await pull(appNo)) === "missing") {
-        failed++;
-        failures.push({ target: String(appNo), reason: "No data", detail: "LDA does not know this number" });
-      }
+    for (let index = 0; index < work.retry.length && requests < MAX_REQUESTS; ) {
+      const batch = work.retry.slice(index, index + connections());
+      index += batch.length;
+      await Promise.all(
+        batch.map(async (appNo) => {
+          if ((await pull(appNo)) === "missing") {
+            failed++;
+            failures.push({ target: String(appNo), reason: "No data", detail: "LDA does not know this number" });
+          }
+        }),
+      );
       if (rows.length + failures.length >= BATCH) await report("running");
     }
 
@@ -527,46 +550,66 @@ async function main() {
       let doubts = 0;
       let latest: string | null = month.latest ?? null;
       let foundHere = 0;
-      for (let appNo = month.first; appNo <= month.last && requests < MAX_REQUESTS; appNo++) {
-        if (existing.has(appNo)) {
-          misses = 0;
-          continue;
+      let appNo = month.first;
+      while (appNo <= month.last && requests < MAX_REQUESTS) {
+        // Take the next few numbers that are not stored and request them side by side.
+        // Outcomes are then read in number order, so the stop rule works as it does one at a time.
+        const width = connections();
+        const order: { n: number; stored: boolean }[] = [];
+        const batch: number[] = [];
+        let cursor = appNo;
+        while (batch.length < width && cursor <= month.last) {
+          const stored = existing.has(cursor);
+          order.push({ n: cursor, stored });
+          if (!stored) batch.push(cursor);
+          cursor++;
         }
-        const outcome = await pull(appNo);
-        if (outcome === "found") {
-          misses = 0;
-          foundHere++;
-          lastGood = Math.max(lastGood, appNo);
-          if (lastFoundDate && (!latest || lastFoundDate > latest)) latest = lastFoundDate;
-        } else if (outcome === "missing" && appNo > highest) {
-          // Gaps below a stored number are probed again whenever the month is scanned.
-          if (misses === 0) firstMiss = appNo;
-          if (++misses >= MAX_MISSES) {
-            // LDA has been seen answering "invalid" for valid numbers for a while. Before
-            // accepting this as the end of the month, check a number known to be good.
-            const verdict = await confirmEnd(lastGood, firstMiss);
-            if (verdict === "end") {
-              // Second, independent check: a finished month's last application should be
-              // dated near its end, and the current month's near today.
-              const doubt = endLooksEarly(month.prefix, latest);
-              if (!doubt) break;
-              if (++doubts <= 2) {
-                say(`month ${month.prefix}: ${MAX_MISSES} unknown numbers, but ${doubt}; trying again in 5 minutes`);
-                await sleep(300_000);
-                appNo = firstMiss - 1;
-                misses = 0;
-                continue;
-              }
+        const outcomes = new Map<number, string>();
+        await Promise.all(batch.map(async (n) => outcomes.set(n, await pull(n))));
+        appNo = cursor;
+
+        for (const { n, stored } of order) {
+          const outcome = stored ? "stored" : outcomes.get(n);
+          if (outcome === "stored") {
+            misses = 0;
+          } else if (outcome === "found") {
+            misses = 0;
+            foundHere++;
+            existing.add(n);
+            lastGood = Math.max(lastGood, n);
+            const date = foundDates.get(n);
+            foundDates.delete(n);
+            if (date && (!latest || date > latest)) latest = date;
+          } else if (outcome === "missing" && n > highest) {
+            // Gaps below a stored number are probed again whenever the month is scanned.
+            if (misses === 0) firstMiss = n;
+            misses++;
+          }
+        }
+
+        if (misses >= MAX_MISSES) {
+          // LDA has been seen answering "invalid" for valid numbers for a while. Before
+          // accepting this as the end of the month, check a number known to be good.
+          const verdict = await confirmEnd(lastGood, firstMiss);
+          if (verdict === "end") {
+            // Second, independent check: a finished month's last application should be
+            // dated near its end, and the current month's near today.
+            const doubt = endLooksEarly(month.prefix, latest);
+            if (!doubt) break;
+            if (++doubts > 2) {
               failed++;
               failures.push({ target: `month ${month.prefix}`, reason: "Month may be incomplete", detail: doubt });
               say(`month ${month.prefix}: accepted as finished with doubt: ${doubt}`);
               break;
             }
+            say(`month ${month.prefix}: ${MAX_MISSES} unknown numbers, but ${doubt}; trying again in 5 minutes`);
+            await sleep(300_000);
+          } else {
             if (++rechecks > 5) throw new StructureChanged(`month ${month.prefix}: LDA keeps changing its answers; stopping`);
             say(`month ${month.prefix}: ${firstMiss} is valid after all; scanning again from there`);
-            appNo = firstMiss - 1;
-            misses = 0;
           }
+          appNo = firstMiss;
+          misses = 0;
         }
         if (rows.length + failures.length >= BATCH) await report("running");
       }
