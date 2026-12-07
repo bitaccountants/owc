@@ -4,7 +4,7 @@ import { useTransition } from "react";
 import { Play, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { retryErrors, runNow } from "@/actions/pull-actions";
+import { retryErrors, runNow, updatePending } from "@/actions/pull-actions";
 
 type ButtonProps = React.ComponentProps<typeof Button>;
 
@@ -39,6 +39,17 @@ export function RetryButton({
     <Button variant="outline" size="sm" onClick={run} disabled={pending} {...props}>
       <RotateCw className={pending ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
       {children}
+    </Button>
+  );
+}
+
+/** Starts the update of unfinished applications, which otherwise runs every Monday. */
+export function UpdatePendingButton(props: ButtonProps) {
+  const { pending, run } = useAction(() => updatePending());
+  return (
+    <Button variant="outline" onClick={run} disabled={pending} {...props}>
+      <RotateCw className={pending ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
+      {pending ? "Starting" : "Update pending"}
     </Button>
   );
 }

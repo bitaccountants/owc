@@ -13,7 +13,7 @@ type ActionResult = { ok: boolean; message: string };
  */
 type FetchOptions = { app_numbers?: string; months?: string; max_requests?: string; refresh?: string };
 
-async function dispatch(runId: number, worker: string, mode: "pull" | "retry", options: FetchOptions = {}) {
+async function dispatch(runId: number, worker: string, mode: "pull" | "retry" | "update", options: FetchOptions = {}) {
   const repo = process.env.GITHUB_PULL_REPO;
   const token = process.env.GITHUB_PULL_TOKEN;
   if (!repo || !token) return false;
@@ -52,13 +52,14 @@ async function queueRun(
   trigger: "manual" | "retry",
   options: FetchOptions = {},
   note?: string,
+  mode?: "update",
 ): Promise<string> {
   const run = await prisma.pullRun.create({
     data: { worker, trigger, status: "queued", log: note ? `Requested: ${note}
 ` : undefined },
   });
   try {
-    const started = await dispatch(run.id, worker, trigger === "retry" ? "retry" : "pull", options);
+    const started = await dispatch(run.id, worker, mode ?? (trigger === "retry" ? "retry" : "pull"), options);
     return started
       ? `${WORKER_LABEL[worker]} run #${run.id} started.`
       : `${WORKER_LABEL[worker]} run #${run.id} queued. No runner is connected yet, so it will wait.`;
@@ -164,6 +165,22 @@ export async function fetchApplications(input: {
           { months: months.join(","), max_requests: "400000" },
           `months ${months.join(", ")}`,
         );
+    refresh();
+    return { ok: true, message };
+  } catch (error) {
+    refresh();
+    return failure(error);
+  }
+}
+
+/**
+ * Compares unfinished applications with LDA and records the ones that have been decided.
+ * The same job runs by itself every Monday.
+ */
+export async function updatePending(): Promise<ActionResult> {
+  if (!(await getAdmin())) return { ok: false, message: "You are not allowed to start pulls." };
+  try {
+    const message = await queueRun("applications", "manual", {}, "update of unfinished applications", "update");
     refresh();
     return { ok: true, message };
   } catch (error) {
