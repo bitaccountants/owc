@@ -188,8 +188,12 @@ export function mapPayload(appNo: number, payload: unknown): ApplicationRow {
     status: text(first(application, "APPLICATION_STATUS")),
     link: text(links.join(";")),
   };
-  const { application_number: _, ...rest } = row;
-  if (Object.values(rest).every((value) => !value)) throw new NoData("All fields empty");
+  const { application_number: _, link, ...details } = row;
+  if (Object.values(details).every((value) => !value)) {
+    if (!link) throw new NoData("All fields empty");
+    // Letters without any application details would be saved as a blank row; record it for retry instead.
+    throw new Incomplete("LDA returned letters but no application details");
+  }
   return row;
 }
 

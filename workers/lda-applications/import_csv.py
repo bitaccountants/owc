@@ -173,8 +173,9 @@ def to_row(name, content):
             row[column] = parse_date(value)
         else:
             row[column] = value[:LIMITS[column]] if value and value != "None" else None
-    if not any(row[column] for column in COLUMNS[1:]):
-        raise ValueError("every field is empty")
+    # A row holding nothing but letter links would show as a blank application.
+    if not any(row[column] for column in COLUMNS[1:] if column != "link"):
+        raise ValueError("no application details in the file")
     return row
 
 
