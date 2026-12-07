@@ -5,7 +5,7 @@ import { z } from "zod";
 import prisma from "@/lib/prisma";
 import { WORKERS } from "@/lib/pulls";
 import { isWorker } from "@/lib/pull-auth";
-import { ldaConnectionsPerJob } from "@/lib/settings";
+import { addCompleteMonths, ldaConnectionsPerJob } from "@/lib/settings";
 
 const LOG_LIMIT = 200_000;
 
@@ -74,6 +74,8 @@ const bodySchema = z.object({
     )
     .max(1000)
     .default([]),
+  /** Finished months (YYMM) whose last application number the worker has just confirmed. */
+  months_complete: z.array(z.number().int().min(1001).max(9912)).max(120).default([]),
   /** Applications compared with LDA on this run, whether or not anything changed. */
   checked: z.array(z.number().int().positive()).max(5000).default([]),
   /** Files the attachment worker has stored. Known files are left untouched. */
@@ -100,7 +102,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ message: "Invalid body", issues: parsed.error.issues }, { status: 400 });
   }
-  const { run, refresh, applications, updates, checked, attachments, errors, resolved } = parsed.data;
+  const { run, refresh, applications, updates, checked, months_complete, attachments, errors, resolved } = parsed.data;
   const { id, log_append, ...fields } = run;
 
   const existing = id ? await prisma.pullRun.findUnique({ where: { id } }) : null;
@@ -137,6 +139,8 @@ export async function POST(request: NextRequest) {
       data: { checked_at: new Date() },
     });
   }
+
+  await addCompleteMonths(months_complete);
 
   let catalogued = 0;
   if (attachments.length > 0) {
