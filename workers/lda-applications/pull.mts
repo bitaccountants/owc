@@ -16,7 +16,8 @@
  *   MONTHS              Months to scan in full, e.g. "2508-2610", "aug25" or "2601,2603" (md.py --month)
  *   LDA_STATUS_API_URL  Default https://lda.gop.pk/api/one-window-status
  *   DELAY_MS            Pause between requests, default 500
- *   MAX_MISSES          Stop a month after this many unknown numbers in a row, default 40
+ *   MAX_MISSES          Unknown numbers in a row before a month is considered finished, default 100
+ *   END_SLACK_DAYS      Working days the latest application may trail the month end (or today), default 3
  *   MAX_REQUESTS        Upper bound on requests per run, default 5000
  *   DRY_RUN             "true" prints mapped rows (names and identity numbers masked) and reports nothing
  */
@@ -29,7 +30,8 @@ const TOKEN = process.env.PULL_INGEST_TOKEN ?? "";
 const MODE = process.env.MODE === "retry" ? "retry" : "pull";
 const TRIGGER = process.env.TRIGGER ?? (MODE === "retry" ? "retry" : "schedule");
 const DELAY_MS = Number(process.env.DELAY_MS ?? 500);
-const MAX_MISSES = Number(process.env.MAX_MISSES ?? 40);
+const MAX_MISSES = Number(process.env.MAX_MISSES ?? 100);
+const END_SLACK_DAYS = Number(process.env.END_SLACK_DAYS ?? 3);
 const MAX_REQUESTS = Number(process.env.MAX_REQUESTS ?? 5000);
 const DRY_RUN = process.env.DRY_RUN === "true";
 const BATCH = 50;
@@ -101,6 +103,46 @@ export function parseDate(value: string): string | null {
   const date = new Date(Date.UTC(y, m, d));
   if (m < 0 || date.getUTCMonth() !== m || date.getUTCDate() !== d) return null;
   return date.toISOString();
+}
+
+const DAY = 86_400_000;
+const isWorkingDay = (date: Date) => date.getUTCDay() !== 0 && date.getUTCDay() !== 6;
+
+/** Working days (Monday to Friday) after `from`, up to and including `to`. Dates are whole days in UTC. */
+export function workingDaysBetween(from: Date, to: Date) {
+  let count = 0;
+  for (let day = from.getTime() + DAY; day <= to.getTime(); day += DAY) {
+    if (isWorkingDay(new Date(day))) count++;
+  }
+  return count;
+}
+
+/**
+ * Says why a month's scan may have stopped too early, or "" when the stop is plausible.
+ * LDA takes applications on working days, so the latest application of a finished month
+ * should be dated within a few working days of the month's end, and that of the current
+ * month within a few working days of today (Pakistan time). Weekends are not counted.
+ */
+export function endLooksEarly(prefix: number, latest: string | null, now = new Date(), allowed = END_SLACK_DAYS) {
+  const year = 2000 + Math.floor(prefix / 100);
+  const month = (prefix % 100) - 1;
+  const today = new Date(now.getTime() + 5 * 3_600_000); // Pakistan is UTC+5
+  const todayDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+  const monthStart = new Date(Date.UTC(year, month, 1));
+  const monthEnd = new Date(Date.UTC(year, month + 1, 0));
+  if (monthStart > todayDate) return ""; // a month that has not begun has no applications
+  const reference = monthEnd < todayDate ? monthEnd : todayDate;
+  const label = reference.toISOString().slice(0, 10);
+
+  if (!latest) {
+    const elapsed = workingDaysBetween(new Date(monthStart.getTime() - DAY), reference);
+    return elapsed > allowed ? `no application found although ${elapsed} working days have passed by ${label}` : "";
+  }
+  const latestDate = new Date(`${latest.slice(0, 10)}T00:00:00Z`);
+  const behind = workingDaysBetween(latestDate, reference);
+  return behind > allowed
+    ? `the latest application is dated ${latest.slice(0, 10)}, ${behind} working days before ${label}`
+    : "";
 }
 
 const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -312,11 +354,13 @@ async function main() {
 
   /** Fetches one number. Returns "found", "missing" or "failed". */
   let failuresInARow = 0;
+  let lastFoundDate: string | null = null;
   const pull = async (appNo: number) => {
     requests++;
     try {
       const row = await fetchApplication(appNo);
       failuresInARow = 0;
+      lastFoundDate = row.application_date;
       rows.push(row);
       resolved.push(String(appNo));
       found++;
@@ -379,7 +423,7 @@ async function main() {
     await report("running");
     const explicit = (process.env.APP_NUMBERS ?? "").split(/[\s,;]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0);
     const months = parseMonths(process.env.MONTHS ?? "");
-    type Month = { prefix: number; first: number; last: number; existing: number[] };
+    type Month = { prefix: number; first: number; last: number; existing: number[]; latest?: string | null };
     const work: { retry: number[]; months: Month[] } = explicit.length
       ? { retry: explicit, months: [] }
       : DRY_RUN
@@ -406,6 +450,8 @@ async function main() {
       let firstMiss = 0;
       let lastGood = highest;
       let rechecks = 0;
+      let doubts = 0;
+      let latest: string | null = month.latest ?? null;
       let foundHere = 0;
       for (let appNo = month.first; appNo <= month.last && requests < MAX_REQUESTS; appNo++) {
         if (existing.has(appNo)) {
@@ -417,6 +463,7 @@ async function main() {
           misses = 0;
           foundHere++;
           lastGood = Math.max(lastGood, appNo);
+          if (lastFoundDate && (!latest || lastFoundDate > latest)) latest = lastFoundDate;
         } else if (outcome === "missing" && appNo > highest) {
           // Gaps below a stored number are probed again whenever the month is scanned.
           if (misses === 0) firstMiss = appNo;
@@ -424,7 +471,23 @@ async function main() {
             // LDA has been seen answering "invalid" for valid numbers for a while. Before
             // accepting this as the end of the month, check a number known to be good.
             const verdict = await confirmEnd(lastGood, firstMiss);
-            if (verdict === "end") break;
+            if (verdict === "end") {
+              // Second, independent check: a finished month's last application should be
+              // dated near its end, and the current month's near today.
+              const doubt = endLooksEarly(month.prefix, latest);
+              if (!doubt) break;
+              if (++doubts <= 2) {
+                say(`month ${month.prefix}: ${MAX_MISSES} unknown numbers, but ${doubt}; trying again in 5 minutes`);
+                await sleep(300_000);
+                appNo = firstMiss - 1;
+                misses = 0;
+                continue;
+              }
+              failed++;
+              failures.push({ target: `month ${month.prefix}`, reason: "Month may be incomplete", detail: doubt });
+              say(`month ${month.prefix}: accepted as finished with doubt: ${doubt}`);
+              break;
+            }
             if (++rechecks > 5) throw new StructureChanged(`month ${month.prefix}: LDA keeps changing its answers; stopping`);
             say(`month ${month.prefix}: ${firstMiss} is valid after all; scanning again from there`);
             appNo = firstMiss - 1;
