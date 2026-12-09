@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import type { MonthCount } from "@/lib/pulls";
@@ -14,6 +15,8 @@ export type TypeSummary = {
   lastYear: number;
   last30Days: number;
   unfinished: number;
+  /** Not yet decided among the applications of the last 12 months. */
+  unfinishedLastYear: number;
   first: Date | null;
   latest: Date | null;
 };
@@ -30,20 +33,39 @@ export function typeHref({ type, status, society, month }: TypeFilters, page?: n
   return `/types?${query.toString()}`;
 }
 
-/** Every application type with its counts, largest first by the chosen period. */
-export async function getTypeSummary(orderBy: "lastYear" | "total" = "lastYear"): Promise<TypeSummary[]> {
-  const rows = await prisma.$queryRaw<
-    { type: string | null; total: number; last_year: number; last_30: number; unfinished: number; first: Date | null; latest: Date | null }[]
-  >`
+type SummaryRow = {
+  type: string | null;
+  total: number;
+  last_year: number;
+  last_30: number;
+  unfinished: number;
+  unfinished_year: number;
+  first: Date | string | null;
+  latest: Date | string | null;
+};
+
+// One pass over every application; kept for ten minutes because the Overview asks on every visit.
+// The cache stores JSON, so dates come back as text and are turned into dates again below.
+const summaryRows = unstable_cache(
+  () => prisma.$queryRaw<SummaryRow[]>`
     SELECT NULLIF(btrim(type), '') AS type,
            COUNT(*)::int AS total,
            (COUNT(*) FILTER (WHERE application_date >= now() - interval '12 months'))::int AS last_year,
            (COUNT(*) FILTER (WHERE application_date >= now() - interval '30 days'))::int AS last_30,
            (COUNT(*) FILTER (WHERE lower(btrim(status)) IN ('pending', 'in process')))::int AS unfinished,
+           (COUNT(*) FILTER (WHERE lower(btrim(status)) IN ('pending', 'in process')
+                               AND application_date >= now() - interval '12 months'))::int AS unfinished_year,
            MIN(application_date) AS first,
            MAX(application_date) FILTER (WHERE application_date <= now()) AS latest
     FROM "application"
-    GROUP BY 1`;
+    GROUP BY 1`,
+  ["application-type-summary"],
+  { revalidate: 600 },
+);
+
+/** Every application type with its counts, largest first by the chosen period. */
+export async function getTypeSummary(orderBy: "lastYear" | "total" = "lastYear"): Promise<TypeSummary[]> {
+  const rows = await summaryRows();
   return rows
     .map((row) => ({
       type: row.type ?? NO_TYPE,
@@ -51,8 +73,9 @@ export async function getTypeSummary(orderBy: "lastYear" | "total" = "lastYear")
       lastYear: row.last_year,
       last30Days: row.last_30,
       unfinished: row.unfinished,
-      first: row.first,
-      latest: row.latest,
+      unfinishedLastYear: row.unfinished_year,
+      first: row.first ? new Date(row.first) : null,
+      latest: row.latest ? new Date(row.latest) : null,
     }))
     .sort((a, b) => b[orderBy] - a[orderBy] || b.total - a.total || a.type.localeCompare(b.type));
 }
