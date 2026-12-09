@@ -5,7 +5,7 @@ import MonthChart from "@/components/month-chart";
 import StatusBadge from "@/components/status-badge";
 import SetupNotice from "@/components/setup-notice";
 import { RetryButton } from "@/components/pull-buttons";
-import { getTypeSummary, typeHref } from "@/lib/application-types";
+import { getGroupSummary, typeHref } from "@/lib/application-types";
 import { formatBytes, listAttachments } from "@/lib/attachments";
 import {
   WORKER_LABEL,
@@ -42,7 +42,7 @@ export default async function OverviewPage() {
     getOpenErrors(1000),
     getErrorSummary(),
     listAttachments(1),
-    getTypeSummary("lastYear"),
+    getGroupSummary("lastYear"),
   ]);
   const activeTypes = types.filter((row) => row.lastYear > 0);
   const lastRun = runs.data.find((run) => run.started_at);
@@ -151,24 +151,25 @@ export default async function OverviewPage() {
         <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-2">
           <CardTitle>Application types, last 12 months</CardTitle>
           <Link href="/types" className="text-sm text-primary">
-            All {number.format(types.length)} types
+            All {number.format(types.length)} groups
           </Link>
         </CardHeader>
         <CardContent>
           <BarList
             empty="No applications dated in the last 12 months."
             rows={activeTypes.slice(0, 12).map((row) => ({
-              key: row.type,
-              label: row.type,
+              key: row.group,
+              label: row.group,
               value: row.lastYear,
               note: row.unfinishedLastYear ? `${number.format(row.unfinishedLastYear)} not yet decided` : undefined,
-              href: typeHref({ type: row.type }),
+              href: typeHref({ group: row.group }),
             }))}
           />
           {activeTypes.length > 12 && (
             <p className="mt-3 text-xs text-muted-foreground">
-              Showing the 12 largest of {number.format(activeTypes.length)} types used in the last 12 months. Choose a
-              type to see its months, statuses, societies and applications.
+              Showing the 12 largest of {number.format(activeTypes.length)} groups used in the last 12 months. Types that
+              mean the same service are counted together; choose a group to see its types, months, statuses and
+              applications.
             </p>
           )}
         </CardContent>
