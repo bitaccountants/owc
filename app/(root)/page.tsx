@@ -161,7 +161,7 @@ export default async function OverviewPage() {
               key: row.type,
               label: row.type,
               value: row.lastYear,
-              note: row.unfinished ? `${number.format(row.unfinished)} not yet decided` : undefined,
+              note: row.unfinishedLastYear ? `${number.format(row.unfinishedLastYear)} not yet decided` : undefined,
               href: typeHref({ type: row.type }),
             }))}
           />
