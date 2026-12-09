@@ -9,8 +9,7 @@ export const TYPE_PAGE_SIZE = 50;
 
 const UNFINISHED = ["pending", "in process"];
 
-export type TypeSummary = {
-  type: string;
+type Counts = {
   total: number;
   lastYear: number;
   last30Days: number;
@@ -21,11 +20,16 @@ export type TypeSummary = {
   latest: Date | null;
 };
 
-export type TypeFilters = { type: string; status?: string; society?: string; month?: string };
+/** One type as LDA writes it, with the group it belongs to and the stage and wing its wording carries. */
+export type TypeSummary = Counts & { type: string; group: string; stage: string | null; wing: string | null };
+/** Types that mean the same service, counted together. */
+export type GroupSummary = Counts & { group: string; types: number };
 
-/** Link to a type's page, optionally narrowed to a status, a society or a month (YYYY-MM). */
-export function typeHref({ type, status, society, month }: TypeFilters, page?: number) {
-  const query = new URLSearchParams({ type });
+/** A page is about one group or one type, optionally narrowed to a status, a society or a month (YYYY-MM). */
+export type TypeFilters = { type?: string; group?: string; status?: string; society?: string; month?: string };
+
+export function typeHref({ type, group, status, society, month }: TypeFilters, page?: number) {
+  const query = new URLSearchParams(type ? { type } : { group: group ?? "" });
   if (status) query.set("status", status);
   if (society) query.set("society", society);
   if (month) query.set("month", month);
@@ -35,6 +39,9 @@ export function typeHref({ type, status, society, month }: TypeFilters, page?: n
 
 type SummaryRow = {
   type: string | null;
+  group: string | null;
+  stage: string | null;
+  wing: string | null;
   total: number;
   last_year: number;
   last_30: number;
@@ -48,36 +55,75 @@ type SummaryRow = {
 // The cache stores JSON, so dates come back as text and are turned into dates again below.
 const summaryRows = unstable_cache(
   () => prisma.$queryRaw<SummaryRow[]>`
-    SELECT NULLIF(btrim(type), '') AS type,
-           COUNT(*)::int AS total,
-           (COUNT(*) FILTER (WHERE application_date >= now() - interval '12 months'))::int AS last_year,
-           (COUNT(*) FILTER (WHERE application_date >= now() - interval '30 days'))::int AS last_30,
-           (COUNT(*) FILTER (WHERE lower(btrim(status)) IN ('pending', 'in process')))::int AS unfinished,
-           (COUNT(*) FILTER (WHERE lower(btrim(status)) IN ('pending', 'in process')
-                               AND application_date >= now() - interval '12 months'))::int AS unfinished_year,
-           MIN(application_date) AS first,
-           MAX(application_date) FILTER (WHERE application_date <= now()) AS latest
-    FROM "application"
-    GROUP BY 1`,
-  ["application-type-summary"],
+    SELECT t.type, g."group", g.stage, g.wing, t.total, t.last_year, t.last_30, t.unfinished, t.unfinished_year, t.first, t.latest
+    FROM (
+      SELECT NULLIF(btrim(type), '') AS type,
+             COUNT(*)::int AS total,
+             (COUNT(*) FILTER (WHERE application_date >= now() - interval '12 months'))::int AS last_year,
+             (COUNT(*) FILTER (WHERE application_date >= now() - interval '30 days'))::int AS last_30,
+             (COUNT(*) FILTER (WHERE lower(btrim(status)) IN ('pending', 'in process')))::int AS unfinished,
+             (COUNT(*) FILTER (WHERE lower(btrim(status)) IN ('pending', 'in process')
+                                 AND application_date >= now() - interval '12 months'))::int AS unfinished_year,
+             MIN(application_date) AS first,
+             MAX(application_date) FILTER (WHERE application_date <= now()) AS latest
+      FROM "application"
+      GROUP BY 1
+    ) t
+    LEFT JOIN "application_type_group" g ON g.type = COALESCE(t.type, ${NO_TYPE})`,
+  ["application-type-summary-v2"],
   { revalidate: 600 },
 );
+
+const bySize = <T extends Counts>(orderBy: "lastYear" | "total", name: (row: T) => string) => (a: T, b: T) =>
+  b[orderBy] - a[orderBy] || b.total - a.total || name(a).localeCompare(name(b));
 
 /** Every application type with its counts, largest first by the chosen period. */
 export async function getTypeSummary(orderBy: "lastYear" | "total" = "lastYear"): Promise<TypeSummary[]> {
   const rows = await summaryRows();
   return rows
-    .map((row) => ({
-      type: row.type ?? NO_TYPE,
-      total: row.total,
-      lastYear: row.last_year,
-      last30Days: row.last_30,
-      unfinished: row.unfinished,
-      unfinishedLastYear: row.unfinished_year,
-      first: row.first ? new Date(row.first) : null,
-      latest: row.latest ? new Date(row.latest) : null,
+    .map((row) => {
+      const type = row.type ?? NO_TYPE;
+      return {
+        type,
+        // A type LDA introduced after the groups were agreed stands as its own group until it is placed.
+        group: row.group ?? type,
+        stage: row.stage,
+        wing: row.wing,
+        total: row.total,
+        lastYear: row.last_year,
+        last30Days: row.last_30,
+        unfinished: row.unfinished,
+        unfinishedLastYear: row.unfinished_year,
+        first: row.first ? new Date(row.first) : null,
+        latest: row.latest ? new Date(row.latest) : null,
+      };
+    })
+    .sort(bySize(orderBy, (row) => row.type));
+}
+
+/** Types that mean the same service, counted together, largest first by the chosen period. */
+export async function getGroupSummary(orderBy: "lastYear" | "total" = "lastYear"): Promise<GroupSummary[]> {
+  const groups = new Map<string, GroupSummary>();
+  for (const row of await getTypeSummary()) {
+    const group = groups.get(row.group);
+    if (!group) {
+      groups.set(row.group, { ...row, group: row.group, types: 1 });
+      continue;
+    }
+    group.types++;
+    group.total += row.total;
+    group.lastYear += row.lastYear;
+    group.last30Days += row.last30Days;
+    group.unfinished += row.unfinished;
+    group.unfinishedLastYear += row.unfinishedLastYear;
+    if (row.first && (!group.first || row.first < group.first)) group.first = row.first;
+    if (row.latest && (!group.latest || row.latest > group.latest)) group.latest = row.latest;
+  }
+  return [...groups.values()]
+    .map(({ group, types, total, lastYear, last30Days, unfinished, unfinishedLastYear, first, latest }) => ({
+      group, types, total, lastYear, last30Days, unfinished, unfinishedLastYear, first, latest,
     }))
-    .sort((a, b) => b[orderBy] - a[orderBy] || b.total - a.total || a.type.localeCompare(b.type));
+    .sort(bySize(orderBy, (row) => row.group));
 }
 
 function monthRange(month?: string) {
@@ -86,9 +132,12 @@ function monthRange(month?: string) {
   return { gte: new Date(Date.UTC(year, m - 1, 1)), lt: new Date(Date.UTC(year, m, 1)) };
 }
 
-/** Prisma filter for one type, narrowed by whichever of status, society and month are set. */
-function whereFor({ type, status, society, month }: TypeFilters, skip?: "status" | "society" | "month") {
-  const where: Prisma.ApplicationWhereInput = type === NO_TYPE ? { OR: [{ type: null }, { type: "" }] } : { type };
+/** Prisma filter for the given types, narrowed by whichever of status, society and month are set. */
+function whereFor(types: string[], { status, society, month }: TypeFilters, skip?: "status" | "society" | "month") {
+  const named = types.filter((type) => type !== NO_TYPE);
+  const where: Prisma.ApplicationWhereInput = types.includes(NO_TYPE)
+    ? { OR: [{ type: null }, { type: "" }, ...(named.length ? [{ type: { in: named } }] : [])] }
+    : { type: { in: named } };
   if (status && skip !== "status") where.status = status;
   if (society && skip !== "society") where.society = society;
   const range = skip === "month" ? undefined : monthRange(month);
@@ -97,15 +146,23 @@ function whereFor({ type, status, society, month }: TypeFilters, skip?: "status"
 }
 
 /**
- * Everything one type's page shows. Each breakdown ignores its own filter, so the other
- * statuses, societies or months stay visible to switch to.
+ * Everything one group's or one type's page shows. Each breakdown ignores its own filter,
+ * so the other statuses, societies or months stay visible to switch to.
  */
 export async function getTypeView(filters: TypeFilters, page = 1) {
-  const all = whereFor({ type: filters.type });
-  const where = whereFor(filters);
+  const summary = await getTypeSummary("total");
+  const members = filters.type
+    ? summary.filter((row) => row.type === filters.type)
+    : summary.filter((row) => row.group === filters.group);
+  // A type the ten-minute summary has not seen yet can still be asked for by name.
+  const types = members.length ? members.map((row) => row.type) : filters.type ? [filters.type] : [];
+  if (types.length === 0) return null;
+
+  const all = whereFor(types, {});
+  const where = whereFor(types, filters);
   const since = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
 
-  const [total, matching, lastYear, unfinished, range, statuses, societies, monthRows, applications] = await Promise.all([
+  const [total, matching, lastYear, unfinished, range, statuses, societies, monthRows, typeRows, applications] = await Promise.all([
     prisma.application.count({ where: all }),
     prisma.application.count({ where }),
     prisma.application.count({ where: { AND: [all, { application_date: { gte: since } }] } }),
@@ -113,23 +170,27 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
     prisma.application.aggregate({ where: all, _min: { application_date: true }, _max: { application_date: true } }),
     prisma.application.groupBy({
       by: ["status"],
-      where: whereFor(filters, "status"),
+      where: whereFor(types, filters, "status"),
       _count: { _all: true },
       orderBy: { _count: { status: "desc" } },
       take: 12,
     }),
     prisma.application.groupBy({
       by: ["society"],
-      where: whereFor(filters, "society"),
+      where: whereFor(types, filters, "society"),
       _count: { _all: true },
       orderBy: { _count: { society: "desc" } },
       take: 12,
     }),
     prisma.application.groupBy({
       by: ["application_date"],
-      where: { AND: [whereFor(filters, "month"), { application_date: { not: null, lte: new Date() } }] },
+      where: { AND: [whereFor(types, filters, "month"), { application_date: { not: null, lte: new Date() } }] },
       _count: { _all: true },
     }),
+    // How the group's applications divide between its types, under the same narrowing.
+    filters.type
+      ? Promise.resolve([])
+      : prisma.application.groupBy({ by: ["type"], where, _count: { _all: true } }),
     prisma.application.findMany({
       where,
       orderBy: [{ application_date: { sort: "desc", nulls: "last" } }, { id: "desc" }],
@@ -139,6 +200,7 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
         id: true,
         application_number: true,
         application_date: true,
+        type: true,
         full_name: true,
         property_number: true,
         block: true,
@@ -160,6 +222,12 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
     .slice(-24)
     .map(([month, count]) => ({ month, count }));
 
+  const inFilter = new Map<string, number>();
+  for (const row of typeRows) {
+    const type = row.type?.trim() || NO_TYPE;
+    inFilter.set(type, (inFilter.get(type) ?? 0) + row._count._all);
+  }
+
   return {
     total,
     matching,
@@ -170,6 +238,8 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
     statuses: statuses.map((row) => ({ status: row.status, count: row._count._all })),
     societies: societies.map((row) => ({ society: row.society, count: row._count._all })),
     months,
+    /** The types this page covers: one for a type page, every member for a group page. */
+    members: members.map((row) => ({ ...row, matching: inFilter.get(row.type) ?? 0 })),
     applications,
   };
 }

@@ -169,3 +169,15 @@ model Setting {
 
   @@map("setting")
 }
+
+/// Groups application types that mean the same service; the type is LDA's wording, trimmed.
+model ApplicationTypeGroup {
+  type       String   @id
+  group      String
+  stage      String?  @db.VarChar(40)
+  wing       String?  @db.VarChar(20)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([group])
+  @@map("application_type_group")
+}
