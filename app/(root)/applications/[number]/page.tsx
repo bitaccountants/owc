@@ -6,6 +6,7 @@ import ApplicationDocuments from "@/components/application-documents";
 import FetchOneApplication from "@/components/fetch-one-application";
 import { getApplicationView } from "@/lib/application-view";
 import { ldaStatusUrl } from "@/lib/lda-links";
+import { propertyHref } from "@/lib/property-links";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ export default async function ApplicationPage({ params }: { params: Promise<{ nu
   if (!application && documents.length === 0 && openErrors.length === 0) notFound();
 
   const date = (value?: Date | null) => (value ? dateOnly.format(value) : null);
+  const property = application ? propertyHref(application) : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -71,7 +73,14 @@ export default async function ApplicationPage({ params }: { params: Promise<{ nu
 
       {application ? (
         <section className="flex flex-col gap-3">
-          <h2 className="font-semibold">Details</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">Details</h2>
+            {property && (
+              <Link href={property} className="text-sm underline underline-offset-4">
+                All applications for this property →
+              </Link>
+            )}
+          </div>
           <dl className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-4 rounded-lg border p-4 text-sm">
             <Field label="Applicant" value={application.full_name} />
             <Field label="Father or husband" value={application.father_name} />
