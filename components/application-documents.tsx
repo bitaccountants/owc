@@ -13,8 +13,14 @@ const size = (bytes?: number) =>
       ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
       : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-/** Documents of one application, with an inline preview for archived PDFs. */
-export default function ApplicationDocuments({ documents }: { documents: ApplicationDocument[] }) {
+/** Documents of one application or property, with an inline preview for archived PDFs. */
+export default function ApplicationDocuments({
+  documents,
+  emptyText = "No documents are linked to this application yet.",
+}: {
+  documents: ApplicationDocument[];
+  emptyText?: string;
+}) {
   const firstPreview = documents.find((document) => document.previewable);
   const [selected, setSelected] = useState<string | null>(firstPreview?.key ?? null);
   const current = documents.find((document) => document.key === selected);
@@ -22,7 +28,7 @@ export default function ApplicationDocuments({ documents }: { documents: Applica
   if (documents.length === 0) {
     return (
       <p className="rounded-lg border px-4 py-8 text-center text-sm text-muted-foreground">
-        No documents are linked to this application yet.
+        {emptyText}
       </p>
     );
   }

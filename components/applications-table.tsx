@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ldaStatusUrl, resolveLdaLink } from "@/lib/lda-links";
+import { propertyHref } from "@/lib/property-links";
 import {
   ColumnDef,
   SortingState,
@@ -300,6 +301,18 @@ export default function ApplicationsTable() {
               <Link href={`/applications/${applicationNumber}`}>{applicationNumber}</Link>
             </Button>
           );
+        }
+
+        if (col.key === "property_number" && typeof value === "string" && value) {
+          const text = (field: string) => (typeof row.original[field] === "string" ? (row.original[field] as string) : null);
+          const href = propertyHref({ property_number: value, block: text("block"), society: text("society") });
+          if (href) {
+            return (
+              <Link href={href} className="underline underline-offset-4" title="All applications for this property">
+                {value}
+              </Link>
+            );
+          }
         }
 
         if (col.key === "link" && typeof value === "string" && value) {
