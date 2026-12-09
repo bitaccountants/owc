@@ -9,6 +9,7 @@ import SignOutForm from "@/components/sign-out-form";
 const LINKS = [
   { href: "/", label: "Overview" },
   { href: "/applications", label: "Applications" },
+  { href: "/types", label: "Types" },
   { href: "/attachments", label: "Attachments" },
   { href: "/runs", label: "Runs" },
   { href: "/errors", label: "Errors" },

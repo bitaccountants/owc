@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import BarList from "@/components/bar-list";
 import MonthChart from "@/components/month-chart";
 import StatusBadge from "@/components/status-badge";
 import SetupNotice from "@/components/setup-notice";
 import { RetryButton } from "@/components/pull-buttons";
+import { getTypeSummary, typeHref } from "@/lib/application-types";
 import { formatBytes, listAttachments } from "@/lib/attachments";
 import {
   WORKER_LABEL,
@@ -33,14 +35,16 @@ function Tile({ label, value, note }: { label: string; value: string; note: stri
 }
 
 export default async function OverviewPage() {
-  const [stats, months, runs, openErrors, summary, attachments] = await Promise.all([
+  const [stats, months, runs, openErrors, summary, attachments, types] = await Promise.all([
     getApplicationStats(),
     getApplicationsByMonth(),
     getRuns(5),
     getOpenErrors(1000),
     getErrorSummary(),
     listAttachments(1),
+    getTypeSummary("lastYear"),
   ]);
+  const activeTypes = types.filter((row) => row.lastYear > 0);
   const lastRun = runs.data.find((run) => run.started_at);
   const openCount = openErrors.data.filter((error) => error.status === "open").length;
   const queuedCount = openErrors.data.length - openCount;
@@ -143,6 +147,32 @@ export default async function OverviewPage() {
           </CardContent>
         </Card>
       </div>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-baseline justify-between gap-2">
+          <CardTitle>Application types, last 12 months</CardTitle>
+          <Link href="/types" className="text-sm text-primary">
+            All {number.format(types.length)} types
+          </Link>
+        </CardHeader>
+        <CardContent>
+          <BarList
+            empty="No applications dated in the last 12 months."
+            rows={activeTypes.slice(0, 12).map((row) => ({
+              key: row.type,
+              label: row.type,
+              value: row.lastYear,
+              note: row.unfinished ? `${number.format(row.unfinished)} not yet decided` : undefined,
+              href: typeHref({ type: row.type }),
+            }))}
+          />
+          {activeTypes.length > 12 && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Showing the 12 largest of {number.format(activeTypes.length)} types used in the last 12 months. Choose a
+              type to see its months, statuses, societies and applications.
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
