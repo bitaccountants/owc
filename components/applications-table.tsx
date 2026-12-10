@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ldaStatusUrl, resolveLdaLink } from "@/lib/lda-links";
+import { identityHref } from "@/lib/identity-links";
 import { propertyHref } from "@/lib/property-links";
 import {
   ColumnDef,
@@ -57,6 +58,7 @@ const baseColumns: ColumnConfig[] = [
   { key: "application_number", label: "Application No" },
   { key: "application_date", label: "Application Date", type: "date" },
   { key: "full_name", label: "Full Name" },
+  { key: "identity_card", label: "Identity Card" },
   { key: "property_number", label: "Property No" },
   { key: "block", label: "Block" },
   { key: "society", label: "Society" },
@@ -64,7 +66,6 @@ const baseColumns: ColumnConfig[] = [
 
 const optionalColumns: ColumnConfig[] = [
   { key: "father_name", label: "Father Name" },
-  { key: "identity_card", label: "Identity Card" },
   { key: "type", label: "Type" },
   { key: "due_date", label: "Due Date", type: "date" },
   { key: "issued_date", label: "Issued Date", type: "date" },
@@ -301,6 +302,17 @@ export default function ApplicationsTable() {
               <Link href={`/applications/${applicationNumber}`}>{applicationNumber}</Link>
             </Button>
           );
+        }
+
+        if (col.key === "identity_card" && typeof value === "string" && value) {
+          const href = identityHref(value);
+          if (href) {
+            return (
+              <Link href={href} className="font-mono underline underline-offset-4" title="All applications under this identity card">
+                {value}
+              </Link>
+            );
+          }
         }
 
         if (col.key === "property_number" && typeof value === "string" && value) {

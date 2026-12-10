@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import type { ApplicationDocument } from "@/lib/application-view";
+import { identityHref } from "@/lib/identity-links";
 
 /** Most applications listed for one property; real properties have far fewer. */
 export const PROPERTY_LIMIT = 300;
@@ -52,13 +53,23 @@ export async function getPropertyView(parts: { number: string; block: string; so
   }));
 
   // People who applied for this property, most recent first, each named once.
-  const applicants: { name: string; father: string | null; latest: Date | null; count: number }[] = [];
+  const applicants: { name: string; father: string | null; latest: Date | null; count: number; identity: string | null }[] = [];
   for (const row of applications) {
     const name = (row.full_name ?? "").trim();
     if (!name) continue;
     const known = applicants.find((person) => person.name.toLowerCase() === name.toLowerCase());
-    if (known) known.count++;
-    else applicants.push({ name, father: row.father_name?.trim() || null, latest: row.application_date, count: 1 });
+    if (known) {
+      known.count++;
+      known.identity ??= identityHref(row.identity_card);
+    } else {
+      applicants.push({
+        name,
+        father: row.father_name?.trim() || null,
+        latest: row.application_date,
+        count: 1,
+        identity: identityHref(row.identity_card),
+      });
+    }
   }
 
   const unfinished = applications.filter((row) => UNFINISHED.includes((row.status ?? "").trim().toLowerCase())).length;

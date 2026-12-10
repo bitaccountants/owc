@@ -115,7 +115,13 @@ export default async function PropertyPage({ searchParams }: { searchParams: Pro
           <ul className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2 text-sm">
             {applicants.map((person) => (
               <li key={person.name.toLowerCase()} className="rounded-lg border px-3 py-2.5">
-                <div className="break-words">{person.name}</div>
+                {person.identity ? (
+                  <Link href={person.identity} className="break-words underline underline-offset-4" title="All applications under this person's identity card">
+                    {person.name}
+                  </Link>
+                ) : (
+                  <div className="break-words">{person.name}</div>
+                )}
                 <div className="text-xs text-muted-foreground">
                   {[
                     person.father ? `Father or husband: ${person.father}` : null,
