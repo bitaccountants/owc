@@ -185,6 +185,31 @@ export async function POST(request: NextRequest) {
       skipDuplicates: true,
     });
     catalogued = created.count;
+
+    // A known file keeps its row, but the worker's manifests are the record of where each file now
+    // lives: a file copied again after an interrupted run has a new storage reference. An application
+    // number read later is taken too; a missing one never clears one already found.
+    const known = attachments
+      .map((file) => ({ ...file, item_id: idByUrl.get(file.source_url) }))
+      .filter((file): file is typeof file & { item_id: number } => file.item_id !== undefined);
+    if (known.length > 0) {
+      await prisma.$executeRaw`
+        UPDATE attachment_version AS v
+        SET storage_ref = x.storage_ref,
+            application_number = CASE WHEN x.scan_status = 'matched' THEN x.application_number ELSE v.application_number END,
+            scan_status = CASE WHEN x.scan_status = 'matched' THEN 'matched' ELSE v.scan_status END
+        FROM unnest(
+          ${known.map((file) => file.item_id)}::int[],
+          ${known.map((file) => file.sha256)}::text[],
+          ${known.map((file) => file.storage_ref)}::text[],
+          ${known.map((file) => file.application_number ?? null)}::int[],
+          ${known.map((file) => file.scan_status)}::text[]
+        ) AS x(item_id, sha256, storage_ref, application_number, scan_status)
+        WHERE v.item_id = x.item_id
+          AND v.sha256 = x.sha256
+          AND (v.storage_ref IS DISTINCT FROM x.storage_ref
+               OR (x.scan_status = 'matched' AND v.application_number IS DISTINCT FROM x.application_number))`;
+    }
   }
 
   for (const error of errors) {
