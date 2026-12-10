@@ -83,6 +83,7 @@ export async function POST(request: NextRequest) {
       application_number: true,
       application_date: true,
       full_name: true,
+      identity_card: true,
       property_number: true,
       block: true,
       society: true,

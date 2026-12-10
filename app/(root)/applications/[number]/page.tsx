@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import ApplicationDocuments from "@/components/application-documents";
 import FetchOneApplication from "@/components/fetch-one-application";
 import { getApplicationView } from "@/lib/application-view";
+import { identityHref } from "@/lib/identity-links";
 import { ldaStatusUrl } from "@/lib/lda-links";
 import { propertyHref } from "@/lib/property-links";
 
@@ -13,11 +14,19 @@ export const dynamic = "force-dynamic";
 const dateOnly = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
 const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-function Field({ label, value, mono }: { label: string; value?: string | null; mono?: boolean }) {
+function Field({ label, value, mono, href }: { label: string; value?: string | null; mono?: boolean; href?: string | null }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={mono ? "font-mono break-all" : "break-words"}>{value || "—"}</dd>
+      <dd className={mono ? "font-mono break-all" : "break-words"}>
+        {value && href ? (
+          <Link href={href} className="underline underline-offset-4">
+            {value}
+          </Link>
+        ) : (
+          value || "—"
+        )}
+      </dd>
     </div>
   );
 }
@@ -84,7 +93,7 @@ export default async function ApplicationPage({ params }: { params: Promise<{ nu
           <dl className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-6 gap-y-4 rounded-lg border p-4 text-sm">
             <Field label="Applicant" value={application.full_name} />
             <Field label="Father or husband" value={application.father_name} />
-            <Field label="Identity card" value={application.identity_card} mono />
+            <Field label="Identity card" value={application.identity_card} mono href={identityHref(application.identity_card)} />
             <Field label="Property number" value={application.property_number} />
             <Field label="Block" value={application.block} />
             <Field label="Society" value={application.society} />
