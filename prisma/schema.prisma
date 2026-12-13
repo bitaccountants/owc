@@ -138,6 +138,7 @@ model AttachmentItem {
   versions        AttachmentVersion[]
 
   @@index([name])
+  @@index([source_modified(sort: Desc), id(sort: Desc)])
   @@map("attachment_item")
 }
 

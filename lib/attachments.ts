@@ -29,15 +29,16 @@ export async function fetchStoredFile(ref: string, range?: string | null) {
   });
 }
 
-/** One page of archived files, newest first, optionally only those of one application. */
+/** One page of archived files, newest source date first, optionally only those of one application. */
 export async function listAttachments(take = 50, applicationNumber?: number, page = 1) {
   const where = applicationNumber ? { application_number: applicationNumber } : undefined;
   try {
     const [versions, matching, items, stored] = await Promise.all([
       prisma.attachmentVersion.findMany({
         where,
-        // id breaks ties: a run stores many files within the same second.
-        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        // Source dates are stored as "YYYY-MM-DD HH:MM:SS", so text order is date order.
+        // Item and version ids break ties between files changed in the same minute.
+        orderBy: [{ item: { source_modified: "desc" } }, { item_id: "desc" }, { id: "desc" }],
         skip: (page - 1) * take,
         take,
         include: { item: true },
