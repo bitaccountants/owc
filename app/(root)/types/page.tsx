@@ -1,18 +1,15 @@
 import Link from "next/link";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { notFound } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import BarList from "@/components/bar-list";
 import MonthChart from "@/components/month-chart";
 import { cn } from "@/lib/utils";
-import {
-  TYPE_PAGE_SIZE,
-  getGroupSummary,
-  getTypeSummary,
-  getTypeView,
-  typeHref,
-  type TypeFilters,
-} from "@/lib/application-types";
+import { getGroupSummary, getTypeSummary, getTypeView, typeHref, type TypeFilters } from "@/lib/application-types";
 import { propertyHref } from "@/lib/property-links";
+import { clampPage, readPaging } from "@/lib/paging";
+import TablePager from "@/components/table-pager";
+import { Button } from "@/components/ui/button";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +18,11 @@ const dateOnly = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZon
 const date = (value?: Date | null) => (value ? dateOnly.format(value) : "—");
 const monthName = (month: string) => {
   const [year, m] = month.split("-").map(Number);
-  return new Date(Date.UTC(year, m - 1, 1)).toLocaleString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+  return new Date(Date.UTC(year, m - 1, 1)).toLocaleString("en-GB", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 };
 
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -39,7 +40,17 @@ const one = (value?: string | string[]) => ((Array.isArray(value) ? value[0] : v
 
 type Sort = "lastYear" | "total";
 
-function SortHeader({ view, sort, column, label }: { view: "groups" | "types"; sort: Sort; column: Sort; label: string }) {
+function SortHeader({
+  view,
+  sort,
+  column,
+  label,
+}: {
+  view: "groups" | "types";
+  sort: Sort;
+  column: Sort;
+  label: string;
+}) {
   const query = new URLSearchParams();
   if (view === "types") query.set("view", "types");
   if (column === "total") query.set("sort", "total");
@@ -59,7 +70,10 @@ function ViewSwitch({ view, groups, types }: { view: "groups" | "types"; groups:
     <Link
       href={target === "groups" ? "/types" : "/types?view=types"}
       aria-current={view === target ? "page" : undefined}
-      className={cn("rounded-md px-3 py-1.5", view === target ? "bg-secondary font-medium text-primary" : "text-muted-foreground hover:text-foreground")}
+      className={cn(
+        "rounded-md px-3 py-1.5",
+        view === target ? "bg-secondary font-medium text-primary" : "text-muted-foreground hover:text-foreground",
+      )}
     >
       {label}
     </Link>
@@ -73,17 +87,33 @@ function ViewSwitch({ view, groups, types }: { view: "groups" | "types"; groups:
 }
 
 /** The groups of types, or every type as LDA writes it, with counts. */
-async function TypeLists({ view, sort }: { view: "groups" | "types"; sort: Sort }) {
+async function TypeLists({
+  view,
+  sort,
+  requested,
+  pageSize,
+}: {
+  view: "groups" | "types";
+  sort: Sort;
+  requested: number;
+  pageSize: number;
+}) {
   const [groups, types] = await Promise.all([getGroupSummary(sort), getTypeSummary(sort)]);
   const rows =
     view === "groups"
-      ? groups.map((row) => ({ ...row, key: row.group, href: typeHref({ group: row.group }), detail: `${row.types} ${row.types === 1 ? "type" : "types"}` }))
+      ? groups.map((row) => ({
+          ...row,
+          key: row.group,
+          href: typeHref({ group: row.group }),
+          detail: `${row.types} ${row.types === 1 ? "type" : "types"}`,
+        }))
       : types.map((row) => ({
           ...row,
           key: row.type,
           href: typeHref({ type: row.type }),
           detail: [row.group !== row.type ? row.group : null, row.stage, row.wing].filter(Boolean).join(" · "),
         }));
+  const { page, pages } = clampPage(requested, pageSize, rows.length);
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
@@ -94,43 +124,44 @@ async function TypeLists({ view, sort }: { view: "groups" | "types"; sort: Sort 
         </p>
       </div>
       <ViewSwitch view={view} groups={groups.length} types={types.length} />
-      <div className="overflow-x-auto rounded-lg border">
-        <table className="w-full min-w-[820px] text-sm">
-          <thead className="text-left text-xs text-muted-foreground">
-            <tr className="border-b">
-              <th className="px-3 py-2 font-medium">{view === "groups" ? "Group" : "Type"}</th>
-              <th className="px-3 py-2 text-right font-medium">
-                <SortHeader view={view} sort={sort} column="lastYear" label="Last 12 months" />
-              </th>
-              <th className="px-3 py-2 text-right font-medium">Last 30 days</th>
-              <th className="px-3 py-2 text-right font-medium">
-                <SortHeader view={view} sort={sort} column="total" label="All time" />
-              </th>
-              <th className="px-3 py-2 text-right font-medium">Not yet decided</th>
-              <th className="px-3 py-2 font-medium">First</th>
-              <th className="px-3 py-2 font-medium">Latest</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.key} className="border-b align-top last:border-b-0">
-                <td className="px-3 py-2">
-                  <Link href={row.href} className="underline underline-offset-4">
-                    {row.key}
-                  </Link>
-                  {row.detail && <div className="text-xs text-muted-foreground">{row.detail}</div>}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums">{number.format(row.lastYear)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{number.format(row.last30Days)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{number.format(row.total)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{row.unfinished ? number.format(row.unfinished) : "—"}</td>
-                <td className="px-3 py-2 whitespace-nowrap">{date(row.first)}</td>
-                <td className="px-3 py-2 whitespace-nowrap">{date(row.latest)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{view === "groups" ? "Group" : "Type"}</TableHead>
+            <TableHead className="text-right">
+              <SortHeader view={view} sort={sort} column="lastYear" label="Last 12 months" />
+            </TableHead>
+            <TableHead className="text-right">Last 30 days</TableHead>
+            <TableHead className="text-right">
+              <SortHeader view={view} sort={sort} column="total" label="All time" />
+            </TableHead>
+            <TableHead className="text-right">Not yet decided</TableHead>
+            <TableHead>First</TableHead>
+            <TableHead>Latest</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.slice((page - 1) * pageSize, page * pageSize).map((row) => (
+            <TableRow key={row.key} className="align-top">
+              <TableCell>
+                <Link href={row.href} className="underline underline-offset-4">
+                  {row.key}
+                </Link>
+                {row.detail && <div className="text-xs text-muted-foreground">{row.detail}</div>}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">{number.format(row.lastYear)}</TableCell>
+              <TableCell className="text-right tabular-nums">{number.format(row.last30Days)}</TableCell>
+              <TableCell className="text-right tabular-nums">{number.format(row.total)}</TableCell>
+              <TableCell className="text-right tabular-nums">
+                {row.unfinished ? number.format(row.unfinished) : "—"}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">{date(row.first)}</TableCell>
+              <TableCell className="whitespace-nowrap">{date(row.latest)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <TablePager page={page} pages={pages} total={rows.length} pageSize={pageSize} />
     </div>
   );
 }
@@ -144,6 +175,7 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
       <TypeLists
         view={one(query.view) === "types" ? "types" : "groups"}
         sort={one(query.sort) === "total" ? "total" : "lastYear"}
+        {...(({ page, pageSize }) => ({ requested: page, pageSize }))(readPaging(query))}
       />
     );
   }
@@ -154,8 +186,8 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
     society: one(query.society) || undefined,
     month: /^\d{4}-(0[1-9]|1[0-2])$/.test(one(query.month)) ? one(query.month) : undefined,
   };
-  const page = Math.max(1, Math.min(Number(one(query.page)) || 1, 2000));
-  const view = await getTypeView(filters, page);
+  const { page: requested, pageSize } = readPaging(query);
+  const view = await getTypeView(filters, requested, pageSize);
   if (!view || view.total === 0) notFound();
   const title = type || group;
   const self = type ? { type } : { group };
@@ -163,7 +195,6 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
   const member = type ? view.members[0] : undefined;
   const parent = member && member.group !== member.type ? member.group : undefined;
 
-  const pages = Math.max(1, Math.ceil(view.matching / TYPE_PAGE_SIZE));
   const narrowed = Boolean(filters.status || filters.society || filters.month);
   const chips = [
     filters.status && { label: `Status: ${filters.status}`, href: typeHref({ ...filters, status: undefined }) },
@@ -205,7 +236,12 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted-foreground">Narrowed to</span>
           {chips.map((chip) => (
-            <Link key={chip.label} href={chip.href} className="rounded-full border px-3 py-1 hover:bg-secondary" title="Remove">
+            <Link
+              key={chip.label}
+              href={chip.href}
+              className="rounded-full border px-3 py-1 hover:bg-secondary"
+              title="Remove"
+            >
               {chip.label} ×
             </Link>
           ))}
@@ -227,7 +263,9 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
                   key: row.type,
                   label: row.type,
                   value: row.matching,
-                  note: [row.stage, row.wing, row.latest ? `latest ${date(row.latest)}` : null].filter(Boolean).join(" · "),
+                  note: [row.stage, row.wing, row.latest ? `latest ${date(row.latest)}` : null]
+                    .filter(Boolean)
+                    .join(" · "),
                   href: typeHref({ type: row.type }),
                 }))
                 .sort((a, b) => b.value - a.value || a.label.localeCompare(b.label))}
@@ -276,7 +314,9 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
                 key: status ?? "",
                 label: status?.trim() || "(no status)",
                 value: count,
-                href: status ? typeHref({ ...filters, status: filters.status === status ? undefined : status }) : undefined,
+                href: status
+                  ? typeHref({ ...filters, status: filters.status === status ? undefined : status })
+                  : undefined,
                 active: Boolean(status) && filters.status === status,
               }))}
             />
@@ -292,7 +332,9 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
                 key: society ?? "",
                 label: society?.trim() || "(no society)",
                 value: count,
-                href: society ? typeHref({ ...filters, society: filters.society === society ? undefined : society }) : undefined,
+                href: society
+                  ? typeHref({ ...filters, society: filters.society === society ? undefined : society })
+                  : undefined,
                 active: Boolean(society) && filters.society === society,
               }))}
             />
@@ -308,80 +350,63 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
             {narrowed ? ` of ${number.format(view.total)}` : ""})
           </span>
         </h2>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full min-w-[820px] text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr className="border-b">
-                <th className="px-3 py-2 font-medium">Application</th>
-                <th className="px-3 py-2 font-medium">Applied</th>
-                {!type && <th className="px-3 py-2 font-medium">Type</th>}
-                <th className="px-3 py-2 font-medium">Applicant</th>
-                <th className="px-3 py-2 font-medium">Property</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Decided or issued</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.applications.length === 0 && (
-                <tr>
-                  <td colSpan={type ? 6 : 7} className="px-3 py-8 text-center text-muted-foreground">
-                    No applications match.
-                  </td>
-                </tr>
-              )}
-              {view.applications.map((row) => {
-                const property = propertyHref(row);
-                const place = [row.property_number, row.block, row.society].map((part) => part?.trim()).filter(Boolean).join(", ");
-                return (
-                  <tr key={row.id} className="border-b align-top last:border-b-0">
-                    <td className="px-3 py-2 font-mono">
-                      {row.application_number ? (
-                        <Link href={`/applications/${row.application_number}`} className="underline underline-offset-4">
-                          {row.application_number}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap">{date(row.application_date)}</td>
-                    {!type && <td className="px-3 py-2">{row.type ?? "—"}</td>}
-                    <td className="px-3 py-2">{row.full_name ?? "—"}</td>
-                    <td className="px-3 py-2">
-                      {property ? (
-                        <Link href={property} className="hover:underline">
-                          {place}
-                        </Link>
-                      ) : (
-                        place || "—"
-                      )}
-                    </td>
-                    <td className="px-3 py-2">{row.status ?? "—"}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{date(row.issued_date)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {pages > 1 && (
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-muted-foreground">
-              Page {number.format(page)} of {number.format(pages)}
-            </span>
-            <div className="flex gap-2">
-              {page > 1 && (
-                <Link href={typeHref(filters, page - 1)} className="rounded-md border px-3 py-1.5 hover:bg-secondary">
-                  Previous
-                </Link>
-              )}
-              {page < pages && (
-                <Link href={typeHref(filters, page + 1)} className="rounded-md border px-3 py-1.5 hover:bg-secondary">
-                  Next
-                </Link>
-              )}
-            </div>
-          </div>
-        )}
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Application</TableHead>
+              <TableHead>Applied</TableHead>
+              {!type && <TableHead>Type</TableHead>}
+              <TableHead>Applicant</TableHead>
+              <TableHead>Property</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Decided or issued</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {view.applications.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={type ? 6 : 7} className="py-8 text-center">
+                  No applications match.
+                </TableCell>
+              </TableRow>
+            )}
+            {view.applications.map((row) => {
+              const property = propertyHref(row);
+              const place = [row.property_number, row.block, row.society]
+                .map((part) => part?.trim())
+                .filter(Boolean)
+                .join(", ");
+              return (
+                <TableRow key={row.id} className="align-top">
+                  <TableCell>
+                    {row.application_number ? (
+                      <Button variant="outline" asChild>
+                        <Link href={`/applications/${row.application_number}`}>{row.application_number}</Link>
+                      </Button>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">{date(row.application_date)}</TableCell>
+                  {!type && <TableCell>{row.type ?? "—"}</TableCell>}
+                  <TableCell>{row.full_name ?? "—"}</TableCell>
+                  <TableCell>
+                    {property ? (
+                      <Link href={property} className="hover:underline">
+                        {place}
+                      </Link>
+                    ) : (
+                      place || "—"
+                    )}
+                  </TableCell>
+                  <TableCell>{row.status ?? "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap">{date(row.issued_date)}</TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+        <TablePager page={view.page} pages={view.pages} total={view.matching} pageSize={pageSize} />
       </section>
     </div>
   );

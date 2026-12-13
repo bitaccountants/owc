@@ -1,11 +1,11 @@
 import { unstable_cache } from "next/cache";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { clampPage } from "@/lib/paging";
 import type { MonthCount } from "@/lib/pulls";
 
 /** Shown, and carried in links, for applications stored without a type. */
 export const NO_TYPE = "(no type)";
-export const TYPE_PAGE_SIZE = 50;
 
 const UNFINISHED = ["pending", "in process"];
 
@@ -149,7 +149,7 @@ function whereFor(types: string[], { status, society, month }: TypeFilters, skip
  * Everything one group's or one type's page shows. Each breakdown ignores its own filter,
  * so the other statuses, societies or months stay visible to switch to.
  */
-export async function getTypeView(filters: TypeFilters, page = 1) {
+export async function getTypeView(filters: TypeFilters, requestedPage = 1, pageSize = 50) {
   const summary = await getTypeSummary("total");
   const members = filters.type
     ? summary.filter((row) => row.type === filters.type)
@@ -160,11 +160,14 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
 
   const all = whereFor(types, {});
   const where = whereFor(types, filters);
+  // The page is settled first, so a page past the end (an old link) shows the last page.
+  const matchingCount = await prisma.application.count({ where });
+  const { page, pages } = clampPage(requestedPage, pageSize, matchingCount);
   const since = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
 
-  const [total, matching, lastYear, unfinished, range, statuses, societies, monthRows, typeRows, applications] = await Promise.all([
+  const matching = matchingCount;
+  const [total, lastYear, unfinished, range, statuses, societies, monthRows, typeRows, applications] = await Promise.all([
     prisma.application.count({ where: all }),
-    prisma.application.count({ where }),
     prisma.application.count({ where: { AND: [all, { application_date: { gte: since } }] } }),
     prisma.application.count({ where: { AND: [all, { status: { in: UNFINISHED, mode: "insensitive" } }] } }),
     prisma.application.aggregate({ where: all, _min: { application_date: true }, _max: { application_date: true } }),
@@ -194,8 +197,8 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
     prisma.application.findMany({
       where,
       orderBy: [{ application_date: { sort: "desc", nulls: "last" } }, { id: "desc" }],
-      skip: (page - 1) * TYPE_PAGE_SIZE,
-      take: TYPE_PAGE_SIZE,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
       select: {
         id: true,
         application_number: true,
@@ -229,6 +232,8 @@ export async function getTypeView(filters: TypeFilters, page = 1) {
   }
 
   return {
+    page,
+    pages,
     total,
     matching,
     lastYear,

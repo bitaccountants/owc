@@ -3,15 +3,22 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import StatusBadge from "@/components/status-badge";
 import SetupNotice from "@/components/setup-notice";
 import { RetryButton } from "@/components/pull-buttons";
-import { WORKER_LABEL, getOpenErrors } from "@/lib/pulls";
+import TablePager from "@/components/table-pager";
+import { readPaging } from "@/lib/paging";
+import { WORKER_LABEL, getErrorsPage } from "@/lib/pulls";
 
 export const dynamic = "force-dynamic";
 
 const dateTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-export default async function ErrorsPage() {
-  const errors = await getOpenErrors(500);
-  const open = errors.data.filter((error) => error.status === "open");
+export default async function ErrorsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string; size?: string }>;
+}) {
+  const { page, pageSize } = readPaging(await searchParams);
+  const result = await getErrorsPage(page, pageSize);
+  const errors = { ready: result.ready, data: result.data.rows };
 
   return (
     <div className="flex flex-col gap-5">
@@ -19,15 +26,15 @@ export default async function ErrorsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Errors</h1>
           <p className="text-sm text-muted-foreground">
-            {open.length} open, {errors.data.length - open.length} queued for retry
+            {result.data.open} open, {result.data.queued} queued for retry
           </p>
         </div>
-        {open.length > 0 && <RetryButton size="default">Retry all open</RetryButton>}
+        {result.data.open > 0 && <RetryButton size="default">Retry all open</RetryButton>}
       </div>
 
       {!errors.ready && <SetupNotice />}
 
-      <div className="rounded-lg border">
+      <div className="space-y-4">
         <Table>
           <TableHeader>
             <TableRow>
@@ -60,10 +67,14 @@ export default async function ErrorsPage() {
                 <TableCell>{dateTime.format(error.updated_at)}</TableCell>
                 <TableCell>
                   {error.run_id && (
-                    <Link href={`/runs/${error.run_id}`} className="font-mono text-primary">#{error.run_id}</Link>
+                    <Link href={`/runs/${error.run_id}`} className="font-mono text-primary">
+                      #{error.run_id}
+                    </Link>
                   )}
                 </TableCell>
-                <TableCell><StatusBadge status={error.status} /></TableCell>
+                <TableCell>
+                  <StatusBadge status={error.status} />
+                </TableCell>
                 <TableCell className="text-right">
                   {error.status === "open" && <RetryButton ids={[error.id]} />}
                 </TableCell>
@@ -71,6 +82,7 @@ export default async function ErrorsPage() {
             ))}
           </TableBody>
         </Table>
+        <TablePager page={result.data.page} pages={result.data.pages} total={result.data.total} pageSize={pageSize} />
       </div>
     </div>
   );

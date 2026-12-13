@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { clampPage } from "@/lib/paging";
 
 export const WORKERS = ["applications", "attachments"] as const;
 export type Worker = (typeof WORKERS)[number];
@@ -60,6 +61,25 @@ export function getRuns(take = 50, worker?: string) {
   );
 }
 
+/** One page of runs, newest first; a page past the end becomes the last page. */
+export function getRunsPage(page: number, pageSize: number, worker?: string) {
+  return pullQuery(
+    async () => {
+      const where = worker ? { worker } : undefined;
+      const total = await prisma.pullRun.count({ where });
+      const shown = clampPage(page, pageSize, total);
+      const rows = await prisma.pullRun.findMany({
+        where,
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        skip: (shown.page - 1) * pageSize,
+        take: pageSize,
+      });
+      return { rows, total, ...shown };
+    },
+    { rows: [], total: 0, page: 1, pages: 1 },
+  );
+}
+
 export function getRun(id: number) {
   return pullQuery(() => prisma.pullRun.findUnique({ where: { id }, include: { errors: true } }), null);
 }
@@ -73,6 +93,28 @@ export function getOpenErrors(take = 200) {
         take,
       }),
     [],
+  );
+}
+
+/** One page of open and queued errors, most recently seen first, with how many of each there are. */
+export function getErrorsPage(page: number, pageSize: number) {
+  return pullQuery(
+    async () => {
+      const where = { status: { in: ["open", "queued"] } };
+      const [total, open] = await Promise.all([
+        prisma.pullError.count({ where }),
+        prisma.pullError.count({ where: { status: "open" } }),
+      ]);
+      const shown = clampPage(page, pageSize, total);
+      const rows = await prisma.pullError.findMany({
+        where,
+        orderBy: [{ updated_at: "desc" }, { id: "desc" }],
+        skip: (shown.page - 1) * pageSize,
+        take: pageSize,
+      });
+      return { rows, total, open, queued: total - open, ...shown };
+    },
+    { rows: [], total: 0, open: 0, queued: 0, page: 1, pages: 1 },
   );
 }
 
