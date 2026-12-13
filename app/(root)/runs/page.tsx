@@ -7,7 +7,9 @@ import LdaConnections from "@/components/lda-connections";
 import { LDA_CONNECTIONS_MAX, getLdaConnections } from "@/lib/settings";
 import { RunNowButton, UpdatePendingButton } from "@/components/pull-buttons";
 import { cn } from "@/lib/utils";
-import { WORKERS, WORKER_LABEL, formatDuration, getRuns } from "@/lib/pulls";
+import TablePager from "@/components/table-pager";
+import { readPaging } from "@/lib/paging";
+import { WORKERS, WORKER_LABEL, formatDuration, getRunsPage } from "@/lib/pulls";
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +19,13 @@ const number = new Intl.NumberFormat("en-GB");
 export default async function RunsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ worker?: string }>;
+  searchParams: Promise<{ worker?: string; page?: string; size?: string }>;
 }) {
-  const { worker } = await searchParams;
-  const selected = WORKERS.find((w) => w === worker);
-  const [runs, connections] = await Promise.all([getRuns(100, selected), getLdaConnections()]);
+  const query = await searchParams;
+  const selected = WORKERS.find((w) => w === query.worker);
+  const { page, pageSize } = readPaging(query);
+  const [result, connections] = await Promise.all([getRunsPage(page, pageSize, selected), getLdaConnections()]);
+  const runs = { ready: result.ready, data: result.data.rows };
   const filters = [{ href: "/runs", label: "All", active: !selected }].concat(
     WORKERS.map((w) => ({ href: `/runs?worker=${w}`, label: WORKER_LABEL[w], active: selected === w })),
   );
@@ -61,7 +65,7 @@ export default async function RunsPage({
         ))}
       </div>
 
-      <div className="rounded-lg border">
+      <div className="space-y-4">
         <Table>
           <TableHeader>
             <TableRow>
@@ -93,14 +97,19 @@ export default async function RunsPage({
                 <TableCell>{formatDuration(run.started_at, run.finished_at)}</TableCell>
                 <TableCell className="text-right">{number.format(run.new_count)}</TableCell>
                 <TableCell className="text-right">{number.format(run.failed_count)}</TableCell>
-                <TableCell><StatusBadge status={run.status} /></TableCell>
                 <TableCell>
-                  <Link href={`/runs/${run.id}`} className="text-primary">View log</Link>
+                  <StatusBadge status={run.status} />
+                </TableCell>
+                <TableCell>
+                  <Link href={`/runs/${run.id}`} className="text-primary">
+                    View log
+                  </Link>
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        <TablePager page={result.data.page} pages={result.data.pages} total={result.data.total} pageSize={pageSize} />
       </div>
     </div>
   );

@@ -29,10 +29,8 @@ export async function fetchStoredFile(ref: string, range?: string | null) {
   });
 }
 
-export const ATTACHMENTS_PAGE_SIZE = 100;
-
 /** One page of archived files, newest first, optionally only those of one application. */
-export async function listAttachments(take = ATTACHMENTS_PAGE_SIZE, applicationNumber?: number, page = 1) {
+export async function listAttachments(take = 50, applicationNumber?: number, page = 1) {
   const where = applicationNumber ? { application_number: applicationNumber } : undefined;
   try {
     const [versions, matching, items, stored] = await Promise.all([

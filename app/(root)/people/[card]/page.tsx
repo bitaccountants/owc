@@ -1,6 +1,10 @@
 import Link from "next/link";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { notFound } from "next/navigation";
 import ApplicationDocuments from "@/components/application-documents";
+import TablePager from "@/components/table-pager";
+import { Button } from "@/components/ui/button";
+import { clampPage, readPaging } from "@/lib/paging";
 import { formatIdentity, identityDigits } from "@/lib/identity-links";
 import { getIdentityView, IDENTITY_LIMIT } from "@/lib/identity-view";
 import { propertyHref } from "@/lib/property-links";
@@ -20,13 +24,21 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
-export default async function IdentityPage({ params }: { params: Promise<{ card: string }> }) {
+export default async function IdentityPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ card: string }>;
+  searchParams: Promise<{ page?: string; size?: string }>;
+}) {
   const { card } = await params;
   const digits = identityDigits(decodeURIComponent(card));
   if (!digits) notFound();
 
   const { total, applications, properties, names, documents, unfinished } = await getIdentityView(digits);
   if (total === 0) notFound();
+  const { page: requested, pageSize } = readPaging(await searchParams);
+  const { page, pages } = clampPage(requested, pageSize, applications.length);
 
   const dated = applications.filter((row) => row.application_date);
   const first = dated.at(-1)?.application_date;
@@ -49,7 +61,11 @@ export default async function IdentityPage({ params }: { params: Promise<{ card:
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-        <Tile label="Applications" value={String(total)} note={unfinished ? `${unfinished} not yet decided` : "all decided"} />
+        <Tile
+          label="Applications"
+          value={String(total)}
+          note={unfinished ? `${unfinished} not yet decided` : "all decided"}
+        />
         <Tile label="Properties" value={String(properties.length)} />
         <Tile label="First application" value={date(first)} />
         <Tile label="Latest application" value={date(last)} note={applications[0]?.status ?? undefined} />
@@ -127,52 +143,54 @@ export default async function IdentityPage({ params }: { params: Promise<{ card:
         <h2 className="font-semibold">
           Applications <span className="font-normal text-muted-foreground">({total})</span>
         </h2>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full min-w-[860px] text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr className="border-b">
-                <th className="px-3 py-2 font-medium">Application</th>
-                <th className="px-3 py-2 font-medium">Applied</th>
-                <th className="px-3 py-2 font-medium">Type</th>
-                <th className="px-3 py-2 font-medium">Property</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Decided or issued</th>
-              </tr>
-            </thead>
-            <tbody>
-              {applications.map((row) => {
-                const property = propertyHref(row);
-                const place = [row.property_number, row.block, row.society].map((part) => part?.trim()).filter(Boolean).join(", ");
-                return (
-                  <tr key={row.id} className="border-b align-top last:border-b-0">
-                    <td className="px-3 py-2 font-mono">
-                      {row.application_number ? (
-                        <Link href={`/applications/${row.application_number}`} className="underline underline-offset-4">
-                          {row.application_number}
-                        </Link>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap">{date(row.application_date)}</td>
-                    <td className="px-3 py-2">{row.type ?? "—"}</td>
-                    <td className="px-3 py-2">
-                      {property ? (
-                        <Link href={property} className="hover:underline">
-                          {place}
-                        </Link>
-                      ) : (
-                        place || "—"
-                      )}
-                    </td>
-                    <td className="px-3 py-2">{row.status ?? "—"}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{date(row.issued_date)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Application</TableHead>
+              <TableHead>Applied</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Property</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Decided or issued</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {applications.slice((page - 1) * pageSize, page * pageSize).map((row) => {
+              const property = propertyHref(row);
+              const place = [row.property_number, row.block, row.society]
+                .map((part) => part?.trim())
+                .filter(Boolean)
+                .join(", ");
+              return (
+                <TableRow key={row.id} className="align-top">
+                  <TableCell>
+                    {row.application_number ? (
+                      <Button variant="outline" asChild>
+                        <Link href={`/applications/${row.application_number}`}>{row.application_number}</Link>
+                      </Button>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">{date(row.application_date)}</TableCell>
+                  <TableCell>{row.type ?? "—"}</TableCell>
+                  <TableCell>
+                    {property ? (
+                      <Link href={property} className="hover:underline">
+                        {place}
+                      </Link>
+                    ) : (
+                      place || "—"
+                    )}
+                  </TableCell>
+                  <TableCell>{row.status ?? "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap">{date(row.issued_date)}</TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+        <TablePager page={page} pages={pages} total={applications.length} pageSize={pageSize} />
       </section>
 
       <section className="flex flex-col gap-3">

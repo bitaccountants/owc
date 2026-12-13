@@ -1,6 +1,10 @@
 import Link from "next/link";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { notFound } from "next/navigation";
 import ApplicationDocuments from "@/components/application-documents";
+import TablePager from "@/components/table-pager";
+import { Button } from "@/components/ui/button";
+import { clampPage, readPaging } from "@/lib/paging";
 import { propertyTitle } from "@/lib/property-links";
 import { getPropertyView, PROPERTY_LIMIT } from "@/lib/property-view";
 
@@ -19,17 +23,29 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
-type Search = { society?: string | string[]; block?: string | string[]; number?: string | string[] };
+type Search = {
+  society?: string | string[];
+  block?: string | string[];
+  number?: string | string[];
+  page?: string | string[];
+  size?: string | string[];
+};
 const one = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 export default async function PropertyPage({ searchParams }: { searchParams: Promise<Search> }) {
   const query = await searchParams;
-  const parts = { society: one(query.society).trim(), block: one(query.block).trim(), number: one(query.number).trim() };
+  const parts = {
+    society: one(query.society).trim(),
+    block: one(query.block).trim(),
+    number: one(query.number).trim(),
+  };
   // A property is named by its society and plot number; the block is optional.
   if (!parts.society || !parts.number) notFound();
 
   const { total, applications, documents, applicants, unfinished } = await getPropertyView(parts);
   if (total === 0) notFound();
+  const { page: requested, pageSize } = readPaging(query);
+  const { page, pages } = clampPage(requested, pageSize, applications.length);
 
   // Show the wording stored on the newest application rather than what the address bar carried.
   const newest = applications[0];
@@ -51,7 +67,11 @@ export default async function PropertyPage({ searchParams }: { searchParams: Pro
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-        <Tile label="Applications" value={String(total)} note={unfinished ? `${unfinished} not yet decided` : "all decided"} />
+        <Tile
+          label="Applications"
+          value={String(total)}
+          note={unfinished ? `${unfinished} not yet decided` : "all decided"}
+        />
         <Tile label="First application" value={date(first)} />
         <Tile label="Latest application" value={date(last)} note={newest.status ?? undefined} />
         <Tile label="Documents in our archive" value={String(documents.length)} />
@@ -63,44 +83,43 @@ export default async function PropertyPage({ searchParams }: { searchParams: Pro
         </h2>
         {total > applications.length && (
           <p className="rounded-lg border border-amber-700 px-4 py-3 text-sm text-amber-200">
-            Showing the newest {PROPERTY_LIMIT} of {total}. So many applications usually means this is a whole
-            scheme recorded without plot details rather than one property.
+            Showing the newest {PROPERTY_LIMIT} of {total}. So many applications usually means this is a whole scheme
+            recorded without plot details rather than one property.
           </p>
         )}
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full min-w-[760px] text-sm">
-            <thead className="text-left text-xs text-muted-foreground">
-              <tr className="border-b">
-                <th className="px-3 py-2 font-medium">Application</th>
-                <th className="px-3 py-2 font-medium">Applied</th>
-                <th className="px-3 py-2 font-medium">Type</th>
-                <th className="px-3 py-2 font-medium">Applicant</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Decided or issued</th>
-              </tr>
-            </thead>
-            <tbody>
-              {applications.map((row) => (
-                <tr key={row.id} className="border-b last:border-b-0 align-top">
-                  <td className="px-3 py-2 font-mono">
-                    {row.application_number ? (
-                      <Link href={`/applications/${row.application_number}`} className="underline underline-offset-4">
-                        {row.application_number}
-                      </Link>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{date(row.application_date)}</td>
-                  <td className="px-3 py-2">{row.type ?? "—"}</td>
-                  <td className="px-3 py-2">{row.full_name ?? "—"}</td>
-                  <td className="px-3 py-2">{row.status ?? "—"}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{date(row.issued_date)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Application</TableHead>
+              <TableHead>Applied</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Applicant</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Decided or issued</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {applications.slice((page - 1) * pageSize, page * pageSize).map((row) => (
+              <TableRow key={row.id} className="align-top">
+                <TableCell>
+                  {row.application_number ? (
+                    <Button variant="outline" asChild>
+                      <Link href={`/applications/${row.application_number}`}>{row.application_number}</Link>
+                    </Button>
+                  ) : (
+                    "—"
+                  )}
+                </TableCell>
+                <TableCell className="whitespace-nowrap">{date(row.application_date)}</TableCell>
+                <TableCell>{row.type ?? "—"}</TableCell>
+                <TableCell>{row.full_name ?? "—"}</TableCell>
+                <TableCell>{row.status ?? "—"}</TableCell>
+                <TableCell className="whitespace-nowrap">{date(row.issued_date)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        <TablePager page={page} pages={pages} total={applications.length} pageSize={pageSize} />
       </section>
 
       <section className="flex flex-col gap-3">
@@ -116,7 +135,11 @@ export default async function PropertyPage({ searchParams }: { searchParams: Pro
             {applicants.map((person) => (
               <li key={person.name.toLowerCase()} className="rounded-lg border px-3 py-2.5">
                 {person.identity ? (
-                  <Link href={person.identity} className="break-words underline underline-offset-4" title="All applications under this person's identity card">
+                  <Link
+                    href={person.identity}
+                    className="break-words underline underline-offset-4"
+                    title="All applications under this person's identity card"
+                  >
                     {person.name}
                   </Link>
                 ) : (
