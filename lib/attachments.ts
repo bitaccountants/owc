@@ -29,23 +29,37 @@ export async function fetchStoredFile(ref: string, range?: string | null) {
   });
 }
 
-export async function listAttachments(take = 100, applicationNumber?: number) {
+export const ATTACHMENTS_PAGE_SIZE = 100;
+
+/** One page of archived files, newest first, optionally only those of one application. */
+export async function listAttachments(take = ATTACHMENTS_PAGE_SIZE, applicationNumber?: number, page = 1) {
+  const where = applicationNumber ? { application_number: applicationNumber } : undefined;
   try {
-    const [versions, items, stored] = await Promise.all([
+    const [versions, matching, items, stored] = await Promise.all([
       prisma.attachmentVersion.findMany({
-        where: applicationNumber ? { application_number: applicationNumber } : undefined,
-        orderBy: { created_at: "desc" },
+        where,
+        // id breaks ties: a run stores many files within the same second.
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        skip: (page - 1) * take,
         take,
         include: { item: true },
       }),
+      prisma.attachmentVersion.count({ where }),
       prisma.attachmentItem.count(),
       prisma.attachmentVersion.aggregate({ _count: true, _sum: { bytes: true } }),
     ]);
-    return { ready: true, versions, items, storedCount: stored._count, storedBytes: Number(stored._sum.bytes ?? 0) };
+    return {
+      ready: true,
+      versions,
+      matching,
+      items,
+      storedCount: stored._count,
+      storedBytes: Number(stored._sum.bytes ?? 0),
+    };
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === "P2021" || code === "P2022") {
-      return { ready: false, versions: [], items: 0, storedCount: 0, storedBytes: 0 };
+      return { ready: false, versions: [], matching: 0, items: 0, storedCount: 0, storedBytes: 0 };
     }
     throw error;
   }
