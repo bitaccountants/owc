@@ -1,0 +1,42 @@
+name: Archive LDA attachments
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: Root URL of the Apache directory index
+        type: string
+        required: true
+      max_mb:
+        description: Maximum size per attachment in MiB (0–99)
+        type: number
+        default: 20
+      name_contains:
+        description: Only include filenames containing this text
+        type: string
+        required: false
+      force:
+        description: Fetch files even when the listing metadata matches
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: lda-attachment-archive
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Crawl and archive
+        run: node workers/lda-attachments/archive.mts
+        env:
+          LDA_SOURCE_URL: ${{ inputs.source_url }}
+          LDA_MAX_MB: ${{ inputs.max_mb }}
+          LDA_NAME_CONTAINS: ${{ inputs.name_contains }}
+          LDA_FORCE: ${{ inputs.force }}
